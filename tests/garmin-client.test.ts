@@ -22,6 +22,7 @@ describe("GarminHttpClient (TDD)", () => {
       baseUrl: "https://personal.connectapi.garmin.com",
       authManager: mockAuthManager,
       fetchFn: mockFetch as unknown as typeof fetch,
+      isSandbox: false,
     });
 
     const result = await client.getDailySummary("2026-10-25");
@@ -56,6 +57,7 @@ describe("GarminHttpClient (TDD)", () => {
       baseUrl: "https://personal.connectapi.garmin.com",
       authManager: mockAuthManager,
       fetchFn: mockFetch as unknown as typeof fetch,
+      isSandbox: false,
     });
 
     const result = await client.getActivityDetails(999999);
@@ -95,6 +97,7 @@ describe("GarminHttpClient (TDD)", () => {
       baseUrl: "https://personal.connectapi.garmin.com",
       authManager: mockAuthManager,
       fetchFn: mockFetch as unknown as typeof fetch,
+      isSandbox: false,
     });
 
     const result = await client.searchActivities({ activityType: "running" });
@@ -125,6 +128,7 @@ describe("GarminHttpClient (TDD)", () => {
       baseUrl: "https://personal.connectapi.garmin.com",
       authManager: mockAuthManager,
       fetchFn: mockFetch as unknown as typeof fetch,
+      isSandbox: false,
     });
 
     const result = await client.downloadActivityFit(12345);
