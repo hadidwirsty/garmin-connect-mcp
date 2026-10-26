@@ -19,6 +19,8 @@ describe("Activity Tools (TDD)", () => {
     const registeredTools = (server as unknown as { _registeredTools: Record<string, { handler: (args: unknown) => Promise<{ content: Array<{ text: string }> }> }> })._registeredTools;
     expect(registeredTools["garmin_search_activities"]).toBeDefined();
     expect(registeredTools["garmin_get_activity_details"]).toBeDefined();
+    expect(registeredTools["garmin_compare_activities"]).toBeDefined();
+    expect(registeredTools["garmin_get_personal_records"]).toBeDefined();
 
     const result = await registeredTools["garmin_search_activities"].handler({
       activityType: "running",
@@ -28,5 +30,22 @@ describe("Activity Tools (TDD)", () => {
     const data = JSON.parse(result.content[0].text);
     expect(Array.isArray(data)).toBe(true);
     expect(data[0].activityName).toContain("Norwegian Singles");
+
+    // Uji tool komparasi aktivitas
+    const compRes = await registeredTools["garmin_compare_activities"].handler({
+      activityIdA: 1001,
+      activityIdB: 1001,
+    });
+    const compData = JSON.parse(compRes.content[0].text);
+    expect(compData.activityA).toBeDefined();
+    expect(compData.comparisons.length).toBeGreaterThan(0);
+
+    // Uji tool personal records
+    const prRes = await registeredTools["garmin_get_personal_records"].handler({
+      limit: 10,
+    });
+    const prData = JSON.parse(prRes.content[0].text);
+    expect(prData.records).toBeDefined();
+    expect(Array.isArray(prData.records)).toBe(true);
   });
 });

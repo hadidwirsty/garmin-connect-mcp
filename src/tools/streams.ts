@@ -42,9 +42,14 @@ export function registerStreamTools(server: McpServer, clientInstance?: GarminHt
       }
 
       let points: TelemetryPoint[] = [];
+      let vo2MaxExact: number | undefined = undefined;
+      let vo2MaxDisplay: number | undefined = undefined;
 
       try {
-        points = FitTelemetryParser.parse(fitRes.data);
+        const parsed = FitTelemetryParser.parse(fitRes.data);
+        points = parsed.records;
+        vo2MaxExact = parsed.vo2MaxExact;
+        vo2MaxDisplay = parsed.vo2MaxDisplay;
       } catch (err: unknown) {
         // Jika file adalah buffer simulasi (panjang minimal < 30 bytes)
         // Gunakan synthetic telemetry generator untuk mendukung mode sandbox offline
@@ -71,7 +76,10 @@ export function registerStreamTools(server: McpServer, clientInstance?: GarminHt
       }
 
       // 2. Terapkan adaptive downsampling
-      const { summary, records } = downsampleTelemetry(points, sampling);
+      const { summary, records } = downsampleTelemetry(points, sampling, {
+        vo2MaxExact,
+        vo2MaxDisplay,
+      });
 
       const result: TelemetryStreamResult = {
         activityId,

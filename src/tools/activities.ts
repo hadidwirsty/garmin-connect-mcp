@@ -1,10 +1,15 @@
 /**
- * Modul tool MCP untuk aktivitas olahraga dan riwayat lari Garmin Connect.
+ * Modul tool MCP untuk aktivitas olahraga, analisis lari, komparasi head-to-head, dan rekor pribadi Garmin Connect.
  */
 
 import { z } from "zod";
 
 import { defaultGarminClient } from "../client/garmin-client.js";
+import {
+  calculateAerobicDecoupling,
+  compareActivities,
+  findPersonalRecords,
+} from "../fit/analytics.js";
 import { errorResult, isApiError, successResult } from "../types/mcp.js";
 
 import type { GarminHttpClient } from "../client/garmin-client.js";
@@ -65,13 +70,13 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
     },
   );
 
-  // 2. Tool Detail Aktivitas
+  // 2. Tool Detail Aktivitas (Diperkaya dengan Cardiac Drift / Aerobic Decoupling)
   server.registerTool(
     "garmin_get_activity_details",
     {
       title: "Get Activity Details",
       description:
-        "Ambil detail ringkasan aktivitas spesifik: splits summary per kilometer, elevasi, average pace, cadence, dan heart rate.",
+        "Ambil detail ringkasan aktivitas spesifik: splits summary per kilometer, elevasi, average pace, cadence, heart rate, serta analisis Cardiac Drift / Aerobic Decoupling (Pw:HR / Speed:HR).",
       inputSchema: {
         activityId: z.number().int().positive().describe("Garmin Activity ID unik."),
       },
@@ -79,7 +84,25 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
     async ({ activityId }) => {
       const res = await client.getActivityDetails(activityId);
       if (isApiError(res)) return errorResult(res.message);
-      return successResult(res.data);
+
+      const data = res.data as any;
+      const rawSplits = data.splitSummaries || data.splits || data.lapDTOs || [];
+
+      if (Array.isArray(rawSplits) && rawSplits.length >= 2) {
+        const splitsInput = rawSplits.map((s: any) => ({
+          distanceMeters: s.distance ?? s.distanceMeters,
+          durationSeconds: s.duration ?? s.durationSeconds,
+          averageHeartRate: s.averageHR ?? s.averageHeartRate,
+          averageSpeed: s.averageSpeed,
+        }));
+
+        const decoupling = calculateAerobicDecoupling(splitsInput);
+        if (decoupling.decouplingPct !== undefined) {
+          data.aerobicDecoupling = decoupling;
+        }
+      }
+
+      return successResult(data);
     },
   );
 
@@ -98,6 +121,88 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
       const res = await client.getActivityWorkouts(activityId);
       if (isApiError(res)) return errorResult(res.message);
       return successResult(res.data);
+    },
+  );
+
+  // 4. Tool Komparasi Dua Sesi Lari Head-to-Head (Ricelo Feature)
+  server.registerTool(
+    "garmin_compare_activities",
+    {
+      title: "Compare Two Running Activities",
+      description:
+        "Bandingkan dua sesi aktivitas lari secara head-to-head (pace delta, heart rate delta, cadence delta, elevation gain, efficiency factor EF, dan penilaian progres latihan).",
+      inputSchema: {
+        activityIdA: z
+          .number()
+          .int()
+          .positive()
+          .describe("Garmin Activity ID sesi referensi / sesi sebelumnya (Aktivitas A)."),
+        activityIdB: z
+          .number()
+          .int()
+          .positive()
+          .describe("Garmin Activity ID sesi terbaru / sesi pembanding (Aktivitas B)."),
+      },
+    },
+    async ({ activityIdA, activityIdB }) => {
+      const [resA, resB] = await Promise.all([
+        client.getActivityDetails(activityIdA),
+        client.getActivityDetails(activityIdB),
+      ]);
+
+      if (isApiError(resA)) {
+        return errorResult(`Gagal mengambil detail Aktivitas A #${activityIdA}: ${resA.message}`);
+      }
+      if (isApiError(resB)) {
+        return errorResult(`Gagal mengambil detail Aktivitas B #${activityIdB}: ${resB.message}`);
+      }
+
+      // Gabungkan top-level properties dengan summaryDTO jika ada
+      const rawA = resA.data as any;
+      const actA = { ...rawA, ...(rawA.summaryDTO || {}) };
+
+      const rawB = resB.data as any;
+      const actB = { ...rawB, ...(rawB.summaryDTO || {}) };
+
+      const comparison = compareActivities(actA, actB);
+      return successResult(comparison);
+    },
+  );
+
+  // 5. Tool Rekor Pribadi / Upaya Terbaik (Ricelo Feature)
+  server.registerTool(
+    "garmin_get_personal_records",
+    {
+      title: "Get Personal Records & Best Efforts",
+      description:
+        "Pindai riwayat aktivitas lari Garmin dan ekstrak pencapaian terbaik (Personal Records / Best Efforts) untuk jarak 1K, 5K, 10K, Half Marathon, Marathon, dan Longest Run.",
+      inputSchema: {
+        limit: z
+          .number()
+          .int()
+          .positive()
+          .max(100)
+          .optional()
+          .default(50)
+          .describe("Jumlah aktivitas lari terbaru yang dianalisis untuk mencari rekor terbaik. Default: 50."),
+      },
+    },
+    async ({ limit = 50 }) => {
+      const res = await client.searchActivities({
+        activityType: "running",
+        limit,
+      });
+
+      if (isApiError(res)) {
+        return errorResult(`Gagal mengambil daftar aktivitas untuk mencari rekor: ${res.message}`);
+      }
+
+      const activities = Array.isArray(res.data) ? res.data : [];
+      const records = findPersonalRecords(activities);
+      return successResult({
+        totalActivitiesAnalyzed: activities.length,
+        records,
+      });
     },
   );
 }

@@ -1,6 +1,7 @@
 /**
  * Parser file biner .FIT (Flexible and Interoperable Data Transfer) untuk Garmin Running.
- * Mengekstrak rekaman telemetri per-detik (detak jantung, cadence, Garmin Running Power, GPS, elevasi).
+ * Mengekstrak rekaman telemetri per-detik (detak jantung, cadence, Garmin Running Power, GPS, elevasi)
+ * dan metrik biometrik tingkat lanjut seperti sub-integer VO2 Max (message 140 max_met_data).
  */
 
 import { Buffer } from "node:buffer";
@@ -16,6 +17,14 @@ export interface SyntheticTelemetryOptions {
   baseSpeedMps?: number;
   baseAltitude?: number;
   startEpochMs?: number;
+  vo2MaxExact?: number;
+  vo2MaxDisplay?: number;
+}
+
+export interface ParsedFitResult {
+  records: TelemetryPoint[];
+  vo2MaxExact?: number;
+  vo2MaxDisplay?: number;
 }
 
 export class FitTelemetryParser {
@@ -39,9 +48,9 @@ export class FitTelemetryParser {
   }
 
   /**
-   * Memvalidasi dan mengekstrak TelemetryPoint dari ArrayBuffer file .FIT (atau arsip ZIP Garmin)
+   * Memvalidasi dan mengekstrak TelemetryPoint serta VO2 Max dari ArrayBuffer file .FIT (atau arsip ZIP Garmin)
    */
-  public static parse(rawBuffer: ArrayBuffer): TelemetryPoint[] {
+  public static parse(rawBuffer: ArrayBuffer): ParsedFitResult {
     if (!rawBuffer || rawBuffer.byteLength < 12) {
       throw new Error("Ukuran buffer tidak valid untuk header file FIT (minimal 12 bytes).");
     }
@@ -67,10 +76,12 @@ export class FitTelemetryParser {
 
     const dataSize = view.getUint32(4, true);
     const records: TelemetryPoint[] = [];
+    let vo2MaxExact: number | undefined = undefined;
+    let vo2MaxDisplay: number | undefined = undefined;
 
     // Jika buffer hanya berisi header (misal header minimal 14 bytes)
     if (buffer.byteLength <= headerSize || dataSize === 0) {
-      return records;
+      return { records };
     }
 
     if (buffer.byteLength < headerSize + dataSize) {
@@ -211,6 +222,31 @@ export class FitTelemetryParser {
                 longitude: lon,
               });
             }
+          } else if (def.globalMsgNum === 140) {
+            // Global message 140 adalah "max_met_data" (Sub-Integer VO2 Max)
+            // Field 7 = vo2_max (uint16 / uint32, berskala 65536, dikalikan 3.5 METs)
+            for (const field of def.fields) {
+              if (offset + field.size > endOffset) break;
+
+              if (field.fieldNum === 7) {
+                let rawVo2: number | undefined = undefined;
+                if (field.size === 2) {
+                  rawVo2 = view.getUint16(offset, true);
+                } else if (field.size === 4) {
+                  rawVo2 = view.getUint32(offset, true);
+                }
+
+                if (rawVo2 !== undefined && rawVo2 > 0) {
+                  const calculatedVo2 = (rawVo2 * 3.5) / 65536.0;
+                  if (calculatedVo2 >= 15 && calculatedVo2 <= 95) {
+                    vo2MaxExact = Math.round(calculatedVo2 * 100) / 100;
+                    vo2MaxDisplay = Math.round(calculatedVo2);
+                  }
+                }
+              }
+
+              offset += field.size;
+            }
           } else {
             // Lewati ukuran data message lainnya
             for (const field of def.fields) {
@@ -228,9 +264,11 @@ export class FitTelemetryParser {
       // Jika sebagian records sudah berhasil diekstrak, kembalikan data parsial yang valid
     }
 
-    return records;
-
-    return records;
+    return {
+      records,
+      vo2MaxExact,
+      vo2MaxDisplay,
+    };
   }
 
   /**
@@ -261,7 +299,7 @@ export class FitTelemetryParser {
         power: Math.round(basePower + powerFluctuation),
         speed: Math.round((baseSpeed + Math.sin(i / 50) * 0.15) * 100) / 100,
         distanceMeters: Math.round(i * baseSpeed * 10) / 10,
-        altitude: Math.round((baseAlt + (i * 0.05)) * 10) / 10,
+        altitude: Math.round((baseAlt + i * 0.05) * 10) / 10,
         latitude: -6.2088 + i * 0.00001,
         longitude: 106.8456 + i * 0.00001,
       });

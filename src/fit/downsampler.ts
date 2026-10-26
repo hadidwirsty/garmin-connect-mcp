@@ -24,6 +24,7 @@ export function formatPace(metersPerSecond?: number): string | undefined {
 export function downsampleTelemetry(
   points: TelemetryPoint[],
   sampling: "1s" | "5s" | "10s" | "split" = "5s",
+  extraSummary?: { vo2MaxExact?: number; vo2MaxDisplay?: number },
 ): DownsampleResult {
   if (!points || points.length === 0) {
     return {
@@ -136,6 +137,8 @@ export function downsampleTelemetry(
       maxPower: countPower > 0 ? maxPower : undefined,
       avgPace: formatPace(avgSpeed),
       elevationGainMeters: Math.round(elevationGain * 10) / 10,
+      vo2MaxExact: extraSummary?.vo2MaxExact,
+      vo2MaxDisplay: extraSummary?.vo2MaxDisplay,
     },
     records: sampled,
   };

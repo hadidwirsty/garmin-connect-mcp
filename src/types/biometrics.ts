@@ -87,10 +87,54 @@ export interface TelemetryStreamSummary {
   maxPower?: number;
   avgPace?: string; // "MM:SS /km"
   elevationGainMeters?: number;
+  vo2MaxExact?: number; // Nilai VO2 Max berpresisi desimal dari FIT message 140 (contoh: 52.34)
+  vo2MaxDisplay?: number; // Nilai VO2 Max bulat standar Garmin (contoh: 52)
 }
 
 export interface TelemetryStreamResult {
   activityId: number;
   summary: TelemetryStreamSummary;
   records: TelemetryPoint[];
+}
+
+export interface AerobicDecouplingResult {
+  decouplingPct?: number;
+  assessment?: string;
+  firstHalfEf?: number;
+  secondHalfEf?: number;
+}
+
+export interface ActivityComparisonMetric {
+  metricName: string;
+  valueA: string;
+  valueB: string;
+  delta: string;
+  verdict: string;
+}
+
+export interface ActivityComparisonResult {
+  activityA: {
+    id: number;
+    name: string;
+    date: string;
+  };
+  activityB: {
+    id: number;
+    name: string;
+    date: string;
+  };
+  comparisons: ActivityComparisonMetric[];
+  overallVerdict: string;
+}
+
+export interface PersonalRecordItem {
+  category: "1K" | "5K" | "10K" | "Half Marathon (21.1K)" | "Marathon (42.2K)" | "Longest Run";
+  activityId: number;
+  activityName: string;
+  date: string;
+  distanceMeters: number;
+  durationSeconds: number;
+  durationFormatted: string;
+  paceFormatted: string;
+  avgHeartRate?: number;
 }

@@ -36,12 +36,13 @@ garmin-mcp/
 │   │   ├── garmin-client.ts     # GarminHttpClient: REST client, automatic 401 retry & token refresh, sandbox routing
 │   │   └── mock-client.ts       # MockGarminClient: Fixtures for offline/sandbox runner biometrics (Forerunner 165)
 │   ├── fit/                     # Binary FIT Parsing & Telemetry Compression
-│   │   ├── parser.ts            # FitTelemetryParser: ZIP unwrapping, FIT binary header & record (global msg 20) decoding
-│   │   └── downsampler.ts       # downsampleTelemetry: Adaptive downsampling ('1s', '5s', '10s', 'split') & statistical aggregation
+│   │   ├── parser.ts            # FitTelemetryParser: ZIP unwrapping, FIT binary decoding (records & sub-integer VO2 max message 140)
+│   │   ├── downsampler.ts       # downsampleTelemetry: Adaptive downsampling ('1s', '5s', '10s', 'split') & statistical aggregation
+│   │   └── analytics.ts         # Running science: Aerobic Decoupling (Cardiac Drift), Head-to-Head Comparison, Personal Records
 │   ├── tools/                   # MCP Tools Registration Layer
 │   │   ├── wellness.ts          # Composite snapshot, sleep, body battery, HRV, daily summary, HR zones
-│   │   ├── activities.ts        # Activity search & kilometer split details
-│   │   └── streams.ts           # Binary FIT download & downsampled telemetry streams
+│   │   ├── activities.ts        # Activity search, split details with drift, head-to-head comparison, personal records
+│   │   └── streams.ts           # Binary FIT download & downsampled telemetry streams with sub-integer VO2 max
 │   └── types/                   # Contracts & Type Definitions
 │       ├── biometrics.ts        # Domain models (DailyWellnessSnapshot, TelemetryPoint, TelemetryStreamResult)
 │       ├── garmin-api.ts        # Official Garmin Connect OpenAPI 3.0.1 DTO contracts
@@ -72,8 +73,10 @@ garmin-mcp/
 | `garmin_get_daily_summary` | Wellness | Steps, active calories, resting HR, stress breakdown | `date` (YYYY-MM-DD) |
 | `garmin_get_heart_rate_zones` | Biometrics | User heart rate training zones (Zone 1 s.d. Zone 5) | *(none)* |
 | `garmin_search_activities` | Activities | Search workout history with filters (default: 'running') | `activityType`, `startDate`, `endDate`, `limit`, `start` |
-| `garmin_get_activity_details` | Activities | Detailed kilometer splits, pace, cadence, elevation, heart rate | `activityId` |
-| `garmin_get_activity_streams` | Telemetry | Ingest binary `.FIT`, extract second-by-second telemetry, apply adaptive downsampling | `activityId`, `sampling` (`1s`, `5s`, `10s`, `split`) |
+| `garmin_get_activity_details` | Activities | Detailed kilometer splits, pace, cadence, elevation, heart rate, and Aerobic Decoupling | `activityId` |
+| `garmin_compare_activities` | Running Science | Head-to-head comparison of two running sessions (pace, HR, cadence, EF delta) | `activityIdA`, `activityIdB` |
+| `garmin_get_personal_records` | Running Science | Detect best efforts / PRs for 1K, 5K, 10K, HM, FM, Longest Run | `limit?` |
+| `garmin_get_activity_streams` | Telemetry | Ingest binary `.FIT`, extract sub-integer VO2 max, apply adaptive downsampling | `activityId`, `sampling` (`1s`, `5s`, `10s`, `split`) |
 
 ---
 

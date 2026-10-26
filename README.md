@@ -1,27 +1,33 @@
 # Garmin Connect MCP Server (`garmin-connect-mcp`)
 
-Model Context Protocol (MCP) server mandiri untuk **Garmin Connect Personal API** (OpenAPI 3.0.1). Server ini mengekspos data biometrik, tahapan tidur (*sleep hypnogram*), *overnight* HRV, *Body Battery*, *Fitness Age*, *Pulse Ox (SpO2)*, dan telemetri biner FIT per detik langsung ke model kecerdasan buatan (LLM).
+Model Context Protocol (MCP) server mandiri untuk **Garmin Connect Personal API** (OpenAPI 3.0.1). Server ini mengekspos data biometrik, tahapan tidur (*sleep hypnogram*), *overnight* HRV, *Body Battery*, *Fitness Age*, *Pulse Ox (SpO2)*, telemetri biner FIT per detik, serta analitik *running science* tingkat lanjut langsung ke model kecerdasan buatan (LLM).
 
 Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.com/hadidwirsty/intervals-icu-mcp) guna mewujudkan analisis *sports science* lari terpadu bagi atlet Muhammad Hadid Wiransetyo (Garmin Forerunner 165).
 
 ---
 
-## 🌟 Fitur Utama
+## 🌟 Fitur Unggulan
 
-1. **Composite Wellness Snapshot**:
+1. **Sub-Integer VO2 Max Extraction**:
+   - Mengekstrak estimasi VO2 Max presisi tinggi dengan 2 angka di belakang desimal langsung dari struktur biner FIT message 140 (`max_met_data`), mendeteksi fluktuasi kebugaran kardiorespirasi halus yang biasanya dibulatkan oleh aplikasi Garmin Connect standar.
+2. **Head-to-Head Activity Comparison (`garmin_compare_activities`)**:
+   - Membandingkan dua sesi lari secara menyeluruh: *pace delta*, *heart rate delta*, *cadence delta*, *elevation gain*, serta *Efficiency Factor* ($EF = \frac{\text{Speed}}{\text{HR}}$) untuk evaluasi progres periodisasi latihan yang obyektif.
+3. **Automated Personal Records & Best Efforts (`garmin_get_personal_records`)**:
+   - Memindai riwayat aktivitas lari dan secara cerdas mengidentifikasi rekor terbaik (Best Efforts) untuk jarak 1K, 5K, 10K, Half Marathon, Marathon, dan *Longest Run*.
+4. **Cardiac Drift / Aerobic Decoupling Analysis**:
+   - Tool `garmin_get_activity_details` secara otomatis menghitung *Aerobic Decoupling* ($Pw:HR$ / $Speed:HR$) dari *split/lap* lari untuk mendeteksi kelelahan kardiovaskular laten atau kecukupan hidrasi.
+5. **Composite Wellness Snapshot**:
    - Tool `garmin_get_daily_wellness_snapshot` menggabungkan *Body Battery*, *Sleep Score & Stages*, *Overnight HRV*, *Daily Stress*, dan *Resting Heart Rate* untuk evaluasi kesiapan harian dalam 1 panggilan efisien.
-2. **FIT Telemetry Ingestion & Adaptive Downsampling**:
-   - Tool `garmin_get_activity_streams` mengunduh payload biner `.FIT` resmi dari Garmin (otomatis mendekompresi arsip ZIP), mem-parsing data stream per-detik (*heart rate*, *cadence* SPM, *Garmin Running Power*, *elevation*, *speed*, GPS) dengan kompresi adaptif (`1s`, `5s`, `10s`, `split`) untuk menghemat *context window* LLM.
-3. **Automated Token Lifecycle**:
+6. **FIT Telemetry Ingestion & Adaptive Downsampling**:
+   - Tool `garmin_get_activity_streams` mengunduh payload biner `.FIT` resmi dari Garmin (otomatis mendekompresi arsip ZIP *in-memory*), mem-parsing data stream per-detik (*heart rate*, *cadence* SPM, *Garmin Running Power*, *elevation*, *speed*, GPS) dengan kompresi adaptif (`1s`, `5s`, `10s`, `split`) untuk menghemat *context window* LLM.
+7. **Automated Token Lifecycle**:
    - Pertukaran otomatis dari `GARMIN_PERSONAL_API_KEY` menjadi Bearer Token 24 jam dengan penyimpanan *cache* lokal dan pembaruan transparan (*5-minute refresh buffer*).
-4. **Cakupan 100% Seluruh Endpoint Personal API (18 Tools)**:
-   - Mencakup profil pengguna, kebugaran biologis (*Fitness Age*), kurva detak jantung 24 jam (*intraday*), saturasi oksigen (*SpO2*), riwayat tren tidur mingguan, serta rentang berat badan/BMI.
-5. **Sandbox / Mock Fixture Mode**:
+8. **Sandbox / Mock Fixture Mode**:
    - Mendukung pengujian dan simulasi data lokal tanpa memerlukan API key aktif (`GARMIN_SANDBOX=true`).
 
 ---
 
-## 🛠️ Katalog 18 Tools MCP
+## 🛠️ Katalog 20 Tools MCP
 
 | Kategori | Nama Tool | Deskripsi & Parameter |
 | :--- | :--- | :--- |
@@ -40,9 +46,11 @@ Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.co
 | | `garmin_get_weight_data` | Riwayat berat badan dan tren BMI (`startDate`, `endDate`). |
 | | `garmin_get_user_profile` | Profil akun Garmin (nama tampilan, sistem pengukuran). |
 | **Aktivitas & Telemetri** | `garmin_search_activities` | Pencarian riwayat lari (`activityType`, `startDate`, `endDate`, `limit`, `start`). |
-| | `garmin_get_activity_details` | Rincian splits kilometer, pace rata-rata, elevasi (`activityId`). |
+| | `garmin_get_activity_details` | Rincian splits kilometer, pace rata-rata, elevasi, dan **Cardiac Drift (Aerobic Decoupling)** (`activityId`). |
 | | `garmin_get_activity_workouts` | Detail interval latihan terprogram dalam aktivitas (`activityId`). |
-| | `garmin_get_activity_streams` | **Unduh file FIT biner**, ekstrak telemetri per-detik ter-downsample (`activityId`, `sampling`: `1s`\|`5s`\|`10s`\|`split`). |
+| | `garmin_get_activity_streams` | **Unduh file FIT biner**, ekstrak telemetri per-detik dan **Sub-Integer VO2 Max** (`activityId`, `sampling`: `1s`\|`5s`\|`10s`\|`split`). |
+| **Running Science** | `garmin_compare_activities` | **Komparasi Head-to-Head** 2 sesi lari (pace delta, HR delta, EF, elevation) (`activityIdA`, `activityIdB`). |
+| | `garmin_get_personal_records` | **Deteksi Rekor Pribadi (PRs)** untuk 1K, 5K, 10K, HM, FM, dan Longest Run (`limit`). |
 
 ---
 
@@ -84,4 +92,9 @@ GARMIN_SANDBOX=false
 ```bash
 pnpm test
 ```
-Semua 20 unit tests lulus (100% pass rate) menguji parsing FIT, dekompresi ZIP, downsampler, auto-refresh token, dan tools MCP.
+Semua 28 unit tests lulus (100% pass rate) menguji:
+- Ekstraksi biner FIT & Sub-Integer VO2 Max (message 140)
+- Dekompresi ZIP in-memory & adaptive downsampling
+- Kalkulasi Cardiac Drift (Aerobic Decoupling) & Efficiency Factor (EF)
+- Komparasi head-to-head aktivitas lari & algoritma Best Efforts (PRs)
+- Siklus hidup pertukaran token 24 jam & error handling
