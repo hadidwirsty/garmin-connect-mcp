@@ -1,0 +1,34 @@
+{
+  "name": "garmin-connect-mcp",
+  "version": "0.1.0",
+  "description": "MCP server untuk Garmin Connect Personal API — aktivitas lari, FIT telemetry streams, sleep hypnogram, overnight HRV, dan body battery.",
+  "author": "Muhammad Hadid Wiransetyo",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hadidwirsty/garmin-connect-mcp"
+  },
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "garmin-connect-mcp": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "start": "node dist/index.js",
+    "test": "vitest run"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2",
+    "vitest": "^4.1.10"
+  }
+}

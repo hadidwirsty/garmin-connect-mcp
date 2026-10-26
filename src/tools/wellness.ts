@@ -1,0 +1,345 @@
+/**
+ * Modul tool MCP untuk metrik kesehatan, pemulihan harian, dan zona detak jantung.
+ */
+
+import { z } from "zod";
+
+import { defaultGarminClient } from "../client/garmin-client.js";
+import { errorResult, isApiError, successResult } from "../types/mcp.js";
+
+import type { GarminHttpClient } from "../client/garmin-client.js";
+import type { DailyWellnessSnapshot } from "../types/biometrics.js";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+
+export function registerWellnessTools(server: McpServer, clientInstance?: GarminHttpClient): void {
+  const client = clientInstance ?? defaultGarminClient;
+
+  // 1. Tool Komposit Kesiapan Harian (Composite Daily Wellness Snapshot)
+  server.registerTool(
+    "garmin_get_daily_wellness_snapshot",
+    {
+      title: "Get Daily Wellness Snapshot",
+      description:
+        "Ambil rangkuman komposit kesiapan fisik dan pemulihan harian (Body Battery, Sleep Stages & Score, Overnight HRV, Daily Stress, dan Resting HR) untuk 1 tanggal kalender.",
+      inputSchema: {
+        date: z
+          .string()
+          .describe("Tanggal kalender (format YYYY-MM-DD), contoh: 2026-10-25."),
+      },
+    },
+    async ({ date }) => {
+      try {
+        const [summaryRes, bbRes, sleepRes, hrvRes] = await Promise.all([
+          client.getDailySummary(date),
+          client.getBodyBattery(date, date, 4),
+          client.getSleep(date),
+          client.getHrv(date),
+        ]);
+
+        const summaryData = isApiError(summaryRes) ? undefined : summaryRes.data;
+        const bbData = isApiError(bbRes) ? undefined : bbRes.data?.[0];
+        const sleepData = isApiError(sleepRes) ? undefined : sleepRes.data?.dailySleepDTO;
+        const hrvData = isApiError(hrvRes) ? undefined : hrvRes.data?.hrvSummary;
+
+        const snapshot: DailyWellnessSnapshot = {
+          calendarDate: date,
+          restingHeartRate:
+            summaryData?.restingHeartRate ??
+            (isApiError(sleepRes) ? undefined : sleepRes.data?.restingHeartRate),
+          bodyBattery: {
+            charged: bbData?.charged ?? 0,
+            drained: bbData?.drained ?? 0,
+            highest: bbData?.bodyBatteryValuesArray
+              ? Math.max(...bbData.bodyBatteryValuesArray.map((v) => v[1]))
+              : 0,
+            lowest: bbData?.bodyBatteryValuesArray
+              ? Math.min(...bbData.bodyBatteryValuesArray.map((v) => v[1]))
+              : 0,
+            latest: bbData?.bodyBatteryValuesArray?.slice(-1)[0]?.[1],
+          },
+          sleep: {
+            score: sleepData?.sleepScores?.overall?.value,
+            qualifier: sleepData?.sleepScores?.overall?.qualifierKey,
+            durationSeconds: sleepData?.sleepTimeSeconds ?? 0,
+            stages: {
+              deepSeconds: sleepData?.deepSleepSeconds ?? 0,
+              lightSeconds: sleepData?.lightSleepSeconds ?? 0,
+              remSeconds: sleepData?.remSleepSeconds ?? 0,
+              awakeSeconds: sleepData?.awakeSleepSeconds ?? 0,
+              unmeasurableSeconds: sleepData?.unmeasurableSleepSeconds ?? 0,
+            },
+            sleepNeedMinutes: sleepData?.sleepNeed?.actual,
+          },
+          hrv: {
+            status: (hrvData?.status as string) ?? "NONE",
+            nightlyAverage: hrvData?.lastNightAvg,
+            lastNight5MinHigh: hrvData?.lastNight5MinHigh,
+            weeklyAverage: hrvData?.weeklyAvg,
+            baseline: hrvData?.baseline
+              ? {
+                  low: hrvData.baseline.lowBalanced ?? hrvData.baseline.balancedLow,
+                  high: hrvData.baseline.highBalanced ?? hrvData.baseline.balancedUpper,
+                }
+              : undefined,
+            feedback: hrvData?.feedbackPhrase,
+          },
+          stress: {
+            dailyAverage: summaryData?.averageStressLevel,
+            maxStressLevel: summaryData?.maxStressLevel,
+            restDurationSeconds: summaryData?.restStressDurationInSeconds,
+            lowDurationSeconds: summaryData?.lowStressDurationInSeconds,
+            mediumDurationSeconds: summaryData?.mediumStressDurationInSeconds,
+            highDurationSeconds: summaryData?.highStressDurationInSeconds,
+          },
+          steps: summaryData?.totalSteps ?? 0,
+          activeCalories: summaryData?.activeKilocalories,
+          totalCalories: summaryData?.totalKilocalories,
+          vigorousIntensityMinutes: summaryData?.vigorousIntensityDurationInSeconds
+            ? Math.round(summaryData.vigorousIntensityDurationInSeconds / 60)
+            : undefined,
+        };
+
+        return successResult(snapshot);
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return errorResult(`Gagal mengompilasi snapshot wellness: ${message}`);
+      }
+    },
+  );
+
+  // 2. Tool Sleep Details
+  server.registerTool(
+    "garmin_get_sleep_details",
+    {
+      title: "Get Sleep Details",
+      description:
+        "Ambil rincian tidur mendalam Garmin Firstbeat: tahapan tidur (Deep, Light, REM, Awake), skor tidur, waktu tidur, dan sleep need.",
+      inputSchema: {
+        date: z.string().describe("Tanggal kalender (format YYYY-MM-DD)."),
+      },
+    },
+    async ({ date }) => {
+      const res = await client.getSleep(date);
+      if (isApiError(res)) return errorResult(res.message);
+      return successResult(res.data);
+    },
+  );
+
+  // 3. Tool Body Battery
+  server.registerTool(
+    "garmin_get_body_battery",
+    {
+      title: "Get Body Battery",
+      description:
+        "Ambil laporan fluktuasi tingkat energi Body Battery (pengisian, pengurasan, dan pembacaan intraday berkala).",
+      inputSchema: {
+        startDate: z.string().describe("Tanggal mulai (YYYY-MM-DD)."),
+        endDate: z.string().describe("Tanggal akhir (YYYY-MM-DD)."),
+        chunks: z.number().int().positive().optional().describe("Jumlah chunk pembagian waktu harian."),
+      },
+    },
+    async ({ startDate, endDate, chunks }) => {
+      const res = await client.getBodyBattery(startDate, endDate, chunks);
+      if (isApiError(res)) return errorResult(res.message);
+      return successResult(res.data);
+    },
+  );
+
+  // 4. Tool Overnight HRV
+  server.registerTool(
+    "garmin_get_hrv_data",
+    {
+      title: "Get HRV Data",
+      description:
+        "Ambil status Heart Rate Variability (HRV) semalam, nilai rata-rata rMSSD, garis dasar (baseline 7-hari), dan status keseimbangan.",
+      inputSchema: {
+        date: z.string().describe("Tanggal kalender (YYYY-MM-DD)."),
+      },
+    },
+    async ({ date }) => {
+      const res = await client.getHrv(date);
+      if (isApiError(res)) return errorResult(res.message);
+      return successResult(res.data);
+    },
+  );
+
+  // 5. Tool Daily Summary
+  server.registerTool(
+    "garmin_get_daily_summary",
+    {
+      title: "Get Daily Summary",
+      description:
+        "Ambil ringkasan aktivitas harian dasar: langkah kaki, kalori aktif, resting heart rate, durasi stres, dan intensitas waktu.",
+      inputSchema: {
+        date: z.string().describe("Tanggal kalender (YYYY-MM-DD)."),
+      },
+    },
+    async ({ date }) => {
+      const res = await client.getDailySummary(date);
+      if (isApiError(res)) return errorResult(res.message);
+      return successResult(res.data);
+    },
+  );
+
+  // 6. Tool Heart Rate Zones
+  server.registerTool(
+    "garmin_get_heart_rate_zones",
+    {
+      title: "Get Heart Rate Zones",
+      description:
+        "Ambil ambang batas zona detak jantung (Zone 1 s.d. Zone 5) dari profil biometrik jam Garmin.",
+      inputSchema: {},
+    },
+    async () => {
+      const res = await client.getHeartRateZones();
+      if (isApiError(res)) return errorResult(res.message);
+      return successResult(res.data);
+    },
+  );
+
+  // 7. Tool Fitness Age
+  server.registerTool(
+    "garmin_get_fitness_age",
+    {
+      title: "Get Fitness Age",
+      description:
+        "Ambil evaluasi Fitness Age (usia kebugaran biologis vs kronologis, komponen BMI, dan resting HR).",
+      inputSchema: {
+        date: z.string().describe("Tanggal kalender (format YYYY-MM-DD)."),
+      },
+    },
+    async ({ date }) => {
+      const res = await client.getFitnessAge(date);
+      if (isApiError(res)) return errorResult(res.message);
+      return successResult(res.data);
+    },
+  );
+
+  // 8. Tool User Profile Settings
+  server.registerTool(
+    "garmin_get_user_profile",
+    {
+      title: "Get User Profile Settings",
+      description:
+        "Ambil pengaturan profil pengguna Garmin Connect (display name, sistem pengukuran, locale).",
+      inputSchema: {},
+    },
+    async () => {
+      const res = await client.getUserProfile();
+      if (isApiError(res)) return errorResult(res.message);
+      return successResult(res.data);
+    },
+  );
+
+  // 9. Tool Daily Heart Rate (Intraday Curve)
+  server.registerTool(
+    "garmin_get_daily_heart_rate_intraday",
+    {
+      title: "Get Daily Heart Rate Intraday",
+      description:
+        "Ambil time-series detak jantung sepanjang hari (sampling per menit 24 jam) untuk analisis fluktuasi basal.",
+      inputSchema: {
+        date: z.string().describe("Tanggal kalender (format YYYY-MM-DD)."),
+      },
+    },
+    async ({ date }) => {
+      const res = await client.getDailyHeartRateIntraday(date);
+      if (isApiError(res)) return errorResult(res.message);
+      return successResult(res.data);
+    },
+  );
+
+  // 10. Tool SpO2 / Pulse Ox Acclimation
+  server.registerTool(
+    "garmin_get_spo2_data",
+    {
+      title: "Get SpO2 Data",
+      description:
+        "Ambil pembacaan saturasi oksigen darah (Pulse Ox / SpO2) harian.",
+      inputSchema: {
+        date: z.string().describe("Tanggal kalender (format YYYY-MM-DD)."),
+      },
+    },
+    async ({ date }) => {
+      const res = await client.getSpo2(date);
+      if (isApiError(res)) return errorResult(res.message);
+      return successResult(res.data);
+    },
+  );
+
+  // 11. Tool Sleep Summaries Range
+  server.registerTool(
+    "garmin_get_sleep_summaries_range",
+    {
+      title: "Get Sleep Summaries Range",
+      description:
+        "Ambil ringkasan tidur dalam rentang tanggal tertentu (hingga maksimal 31 hari).",
+      inputSchema: {
+        startDate: z.string().describe("Tanggal mulai (YYYY-MM-DD)."),
+        endDate: z.string().describe("Tanggal akhir (YYYY-MM-DD)."),
+      },
+    },
+    async ({ startDate, endDate }) => {
+      const res = await client.getSleepSummariesRange(startDate, endDate);
+      if (isApiError(res)) return errorResult(res.message);
+      return successResult(res.data);
+    },
+  );
+
+  // 12. Tool HRV Range
+  server.registerTool(
+    "garmin_get_hrv_range",
+    {
+      title: "Get HRV Range",
+      description:
+        "Ambil riwayat status HRV harian dalam rentang tanggal untuk melihat tren pemulihan mingguan.",
+      inputSchema: {
+        fromDate: z.string().describe("Tanggal mulai (YYYY-MM-DD)."),
+        toDate: z.string().describe("Tanggal akhir (YYYY-MM-DD)."),
+      },
+    },
+    async ({ fromDate, toDate }) => {
+      const res = await client.getHrvRange(fromDate, toDate);
+      if (isApiError(res)) return errorResult(res.message);
+      return successResult(res.data);
+    },
+  );
+
+  // 13. Tool Stress Range
+  server.registerTool(
+    "garmin_get_stress_range",
+    {
+      title: "Get Stress Range",
+      description:
+        "Ambil riwayat level stres harian dalam rentang tanggal (maksimal 28 hari).",
+      inputSchema: {
+        startDate: z.string().describe("Tanggal mulai (YYYY-MM-DD)."),
+        endDate: z.string().describe("Tanggal akhir (YYYY-MM-DD)."),
+      },
+    },
+    async ({ startDate, endDate }) => {
+      const res = await client.getStressRange(startDate, endDate);
+      if (isApiError(res)) return errorResult(res.message);
+      return successResult(res.data);
+    },
+  );
+
+  // 14. Tool Weight Data Range
+  server.registerTool(
+    "garmin_get_weight_data",
+    {
+      title: "Get Weight Data Range",
+      description:
+        "Ambil riwayat berat badan harian dan indeks massa tubuh (BMI) dalam rentang tanggal.",
+      inputSchema: {
+        startDate: z.string().describe("Tanggal mulai (YYYY-MM-DD)."),
+        endDate: z.string().describe("Tanggal akhir (YYYY-MM-DD)."),
+      },
+    },
+    async ({ startDate, endDate }) => {
+      const res = await client.getWeightRange(startDate, endDate);
+      if (isApiError(res)) return errorResult(res.message);
+      return successResult(res.data);
+    },
+  );
+}
