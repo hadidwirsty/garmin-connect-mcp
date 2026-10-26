@@ -3,12 +3,36 @@ import { describe, expect, it } from "vitest";
 import {
   calculateAerobicDecoupling,
   compareActivities,
+  extractActivitySplits,
   findPersonalRecords,
   formatDuration,
   formatPaceFromSpeed,
 } from "../src/fit/analytics.js";
 
 describe("Fit Analytics & Running Science (TDD)", () => {
+  describe("extractActivitySplits", () => {
+    it("harus mengekstrak splits dari splitSummaries, splits, atau lapDTOs", () => {
+      const mockActivity = {
+        splitSummaries: [
+          { distance: 1000, duration: 320, averageHR: 144, averageSpeed: 3.125 },
+          { distance: 1000, duration: 310, averageHR: 148, averageSpeed: 3.225 },
+        ],
+      };
+
+      const splits = extractActivitySplits(mockActivity);
+      expect(splits.length).toBe(2);
+      expect(splits[0].distanceMeters).toBe(1000);
+      expect(splits[0].durationSeconds).toBe(320);
+      expect(splits[0].averageHeartRate).toBe(144);
+      expect(splits[0].averageSpeed).toBe(3.125);
+    });
+
+    it("harus menangani data non-objek secara aman dan mengembalikan array kosong", () => {
+      expect(extractActivitySplits(null)).toEqual([]);
+      expect(extractActivitySplits(undefined)).toEqual([]);
+      expect(extractActivitySplits("invalid")).toEqual([]);
+    });
+  });
   describe("formatDuration & formatPaceFromSpeed", () => {
     it("harus memformat detik ke format HH:MM:SS atau MM:SS dengan benar", () => {
       expect(formatDuration(65)).toBe("01:05");

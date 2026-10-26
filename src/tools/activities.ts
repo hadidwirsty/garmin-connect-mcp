@@ -8,11 +8,13 @@ import { defaultGarminClient } from "../client/garmin-client.js";
 import {
   calculateAerobicDecoupling,
   compareActivities,
+  extractActivitySplits,
   findPersonalRecords,
 } from "../fit/analytics.js";
 import { errorResult, isApiError, successResult } from "../types/mcp.js";
 
 import type { GarminHttpClient } from "../client/garmin-client.js";
+import type { ActivityRawInput } from "../fit/analytics.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 export function registerActivityTools(server: McpServer, clientInstance?: GarminHttpClient): void {
@@ -85,20 +87,13 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
       const res = await client.getActivityDetails(activityId);
       if (isApiError(res)) return errorResult(res.message);
 
-      const data = res.data as any;
-      const rawSplits = data.splitSummaries || data.splits || data.lapDTOs || [];
+      const data = (res.data ?? {}) as unknown as Record<string, unknown>;
+      const splitsInput = extractActivitySplits(data);
 
-      if (Array.isArray(rawSplits) && rawSplits.length >= 2) {
-        const splitsInput = rawSplits.map((s: any) => ({
-          distanceMeters: s.distance ?? s.distanceMeters,
-          durationSeconds: s.duration ?? s.durationSeconds,
-          averageHeartRate: s.averageHR ?? s.averageHeartRate,
-          averageSpeed: s.averageSpeed,
-        }));
-
+      if (splitsInput.length >= 2) {
         const decoupling = calculateAerobicDecoupling(splitsInput);
         if (decoupling.decouplingPct !== undefined) {
-          data.aerobicDecoupling = decoupling;
+          data["aerobicDecoupling"] = decoupling;
         }
       }
 
@@ -157,12 +152,14 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
         return errorResult(`Gagal mengambil detail Aktivitas B #${activityIdB}: ${resB.message}`);
       }
 
-      // Gabungkan top-level properties dengan summaryDTO jika ada
-      const rawA = resA.data as any;
-      const actA = { ...rawA, ...(rawA.summaryDTO || {}) };
+      // Gabungkan top-level properties dengan summaryDTO jika ada secara type-safe
+      const rawA = (resA.data ?? {}) as unknown as Record<string, unknown>;
+      const summaryA = (rawA["summaryDTO"] ?? {}) as Record<string, unknown>;
+      const actA: ActivityRawInput = { ...rawA, ...summaryA };
 
-      const rawB = resB.data as any;
-      const actB = { ...rawB, ...(rawB.summaryDTO || {}) };
+      const rawB = (resB.data ?? {}) as unknown as Record<string, unknown>;
+      const summaryB = (rawB["summaryDTO"] ?? {}) as Record<string, unknown>;
+      const actB: ActivityRawInput = { ...rawB, ...summaryB };
 
       const comparison = compareActivities(actA, actB);
       return successResult(comparison);
@@ -197,7 +194,7 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
         return errorResult(`Gagal mengambil daftar aktivitas untuk mencari rekor: ${res.message}`);
       }
 
-      const activities = Array.isArray(res.data) ? res.data : [];
+      const activities = (Array.isArray(res.data) ? res.data : []) as unknown as ActivityRawInput[];
       const records = findPersonalRecords(activities);
       return successResult({
         totalActivitiesAnalyzed: activities.length,

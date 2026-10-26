@@ -11,6 +11,11 @@ import type {
 } from "../types/biometrics.js";
 
 /**
+ * Tipe representasi payload aktivitas Garmin Connect (mendukung fleksibilitas DTO / summaryDTO).
+ */
+export type ActivityRawInput = Record<string, unknown>;
+
+/**
  * Format detik ke representasi MM:SS atau HH:MM:SS
  */
 export function formatDuration(totalSeconds: number): string {
@@ -43,6 +48,49 @@ export interface ActivitySplitInput {
   durationSeconds?: number;
   averageHeartRate?: number;
   averageSpeed?: number;
+}
+
+/**
+ * Helper untuk mengambil nilai numerik atau generik dari objek aktivitas dengan fallback array keys.
+ */
+function getValue<T = unknown>(record: ActivityRawInput, keys: string[]): T | undefined {
+  for (const k of keys) {
+    const val = record[k];
+    if (val !== undefined && val !== null) {
+      return val as T;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Mengekstrak dan menormalisasi array splits/laps dari objek aktivitas Garmin Connect secara type-safe.
+ */
+export function extractActivitySplits(activityData: unknown): ActivitySplitInput[] {
+  if (!activityData || typeof activityData !== "object") return [];
+  const record = activityData as ActivityRawInput;
+  const rawSplits =
+    (record["splitSummaries"] as unknown[]) ||
+    (record["splits"] as unknown[]) ||
+    (record["lapDTOs"] as unknown[]) ||
+    [];
+
+  if (!Array.isArray(rawSplits)) return [];
+
+  return rawSplits.map((item) => {
+    const s = (item && typeof item === "object" ? item : {}) as ActivityRawInput;
+    const distanceMeters = getValue<number>(s, ["distance", "distanceMeters"]);
+    const durationSeconds = getValue<number>(s, ["duration", "durationSeconds"]);
+    const averageHeartRate = getValue<number>(s, ["averageHR", "averageHeartRate"]);
+    const averageSpeed = getValue<number>(s, ["averageSpeed"]);
+
+    return {
+      distanceMeters,
+      durationSeconds,
+      averageHeartRate,
+      averageSpeed,
+    };
+  });
 }
 
 /**
@@ -121,29 +169,25 @@ export function calculateAerobicDecoupling(splits: ActivitySplitInput[]): Aerobi
 }
 
 /**
- * Membandingkan 2 aktivitas lari Garmin secara head-to-head.
+ * Membandingkan 2 aktivitas lari Garmin secara head-to-head tanpa tipe any.
  */
-export function compareActivities(actA: any, actB: any): ActivityComparisonResult {
-  const getVal = (act: any, keys: string[]): any => {
-    for (const k of keys) {
-      if (act[k] !== undefined && act[k] !== null) return act[k];
-    }
-    return undefined;
-  };
+export function compareActivities(
+  actA: ActivityRawInput,
+  actB: ActivityRawInput,
+): ActivityComparisonResult {
+  const idA = getValue<number>(actA, ["activityId", "id"]) ?? 0;
+  const nameA = getValue<string>(actA, ["activityName", "name"]) ?? `Aktivitas #${idA}`;
+  const dateA = getValue<string>(actA, ["startTimeLocal", "startTimeGMT", "date"]) ?? "-";
 
-  const idA = getVal(actA, ["activityId", "id"]) ?? 0;
-  const nameA = getVal(actA, ["activityName", "name"]) ?? `Aktivitas #${idA}`;
-  const dateA = getVal(actA, ["startTimeLocal", "startTimeGMT", "date"]) ?? "-";
-
-  const idB = getVal(actB, ["activityId", "id"]) ?? 0;
-  const nameB = getVal(actB, ["activityName", "name"]) ?? `Aktivitas #${idB}`;
-  const dateB = getVal(actB, ["startTimeLocal", "startTimeGMT", "date"]) ?? "-";
+  const idB = getValue<number>(actB, ["activityId", "id"]) ?? 0;
+  const nameB = getValue<string>(actB, ["activityName", "name"]) ?? `Aktivitas #${idB}`;
+  const dateB = getValue<string>(actB, ["startTimeLocal", "startTimeGMT", "date"]) ?? "-";
 
   const comparisons: ActivityComparisonMetric[] = [];
 
   // 1. Distance
-  const distA = getVal(actA, ["distance", "distanceMeters"]) ?? 0;
-  const distB = getVal(actB, ["distance", "distanceMeters"]) ?? 0;
+  const distA = getValue<number>(actA, ["distance", "distanceMeters"]) ?? 0;
+  const distB = getValue<number>(actB, ["distance", "distanceMeters"]) ?? 0;
   const deltaDist = distB - distA;
   comparisons.push({
     metricName: "Jarak Tempuh (Distance)",
@@ -154,8 +198,8 @@ export function compareActivities(actA: any, actB: any): ActivityComparisonResul
   });
 
   // 2. Duration
-  const durA = getVal(actA, ["duration", "durationSeconds", "elapsedDuration"]) ?? 0;
-  const durB = getVal(actB, ["duration", "durationSeconds", "elapsedDuration"]) ?? 0;
+  const durA = getValue<number>(actA, ["duration", "durationSeconds", "elapsedDuration"]) ?? 0;
+  const durB = getValue<number>(actB, ["duration", "durationSeconds", "elapsedDuration"]) ?? 0;
   const deltaDur = durB - durA;
   comparisons.push({
     metricName: "Durasi Total",
@@ -166,8 +210,8 @@ export function compareActivities(actA: any, actB: any): ActivityComparisonResul
   });
 
   // 3. Average Pace
-  const speedA = getVal(actA, ["averageSpeed"]) ?? (durA > 0 ? distA / durA : 0);
-  const speedB = getVal(actB, ["averageSpeed"]) ?? (durB > 0 ? distB / durB : 0);
+  const speedA = getValue<number>(actA, ["averageSpeed"]) ?? (durA > 0 ? distA / durA : 0);
+  const speedB = getValue<number>(actB, ["averageSpeed"]) ?? (durB > 0 ? distB / durB : 0);
   const paceSecA = speedA > 0 ? 1000 / speedA : 0;
   const paceSecB = speedB > 0 ? 1000 / speedB : 0;
   const deltaPaceSec = Math.round(paceSecB - paceSecA);
@@ -186,8 +230,8 @@ export function compareActivities(actA: any, actB: any): ActivityComparisonResul
   });
 
   // 4. Heart Rate
-  const hrA = getVal(actA, ["averageHR", "avgHeartRate", "averageHeartRate"]);
-  const hrB = getVal(actB, ["averageHR", "avgHeartRate", "averageHeartRate"]);
+  const hrA = getValue<number>(actA, ["averageHR", "avgHeartRate", "averageHeartRate"]);
+  const hrB = getValue<number>(actB, ["averageHR", "avgHeartRate", "averageHeartRate"]);
   if (hrA && hrB) {
     const deltaHr = Math.round(hrB - hrA);
     comparisons.push({
@@ -205,8 +249,8 @@ export function compareActivities(actA: any, actB: any): ActivityComparisonResul
   }
 
   // 5. Cadence
-  const cadA = getVal(actA, ["averageRunningCadenceInStepsPerMinute", "averageCadence", "avgCadence"]);
-  const cadB = getVal(actB, ["averageRunningCadenceInStepsPerMinute", "averageCadence", "avgCadence"]);
+  const cadA = getValue<number>(actA, ["averageRunningCadenceInStepsPerMinute", "averageCadence", "avgCadence"]);
+  const cadB = getValue<number>(actB, ["averageRunningCadenceInStepsPerMinute", "averageCadence", "avgCadence"]);
   if (cadA && cadB) {
     const deltaCad = Math.round(cadB - cadA);
     comparisons.push({
@@ -219,8 +263,8 @@ export function compareActivities(actA: any, actB: any): ActivityComparisonResul
   }
 
   // 6. Elevation Gain
-  const elevA = getVal(actA, ["elevationGain", "totalElevationGain", "elevationGainMeters"]);
-  const elevB = getVal(actB, ["elevationGain", "totalElevationGain", "elevationGainMeters"]);
+  const elevA = getValue<number>(actA, ["elevationGain", "totalElevationGain", "elevationGainMeters"]);
+  const elevB = getValue<number>(actB, ["elevationGain", "totalElevationGain", "elevationGainMeters"]);
   if (elevA !== undefined && elevB !== undefined) {
     const deltaElev = Math.round(elevB - elevA);
     comparisons.push({
@@ -270,9 +314,9 @@ export function compareActivities(actA: any, actB: any): ActivityComparisonResul
 }
 
 /**
- * Mencari upaya terbaik / Personal Records (PR) dari daftar aktivitas.
+ * Mencari upaya terbaik / Personal Records (PR) dari daftar aktivitas dengan rentang toleransi race-adapted.
  */
-export function findPersonalRecords(activities: any[]): PersonalRecordItem[] {
+export function findPersonalRecords(activities: ActivityRawInput[]): PersonalRecordItem[] {
   if (!activities || !Array.isArray(activities) || activities.length === 0) {
     return [];
   }
@@ -283,55 +327,57 @@ export function findPersonalRecords(activities: any[]): PersonalRecordItem[] {
     maxDist: number;
   }
 
+  // Rentang toleransi diperluas untuk mengakomodasi deviasi GPS perlombaan resmi (race day)
   const categories: PrCategoryDef[] = [
-    { category: "1K", minDist: 900, maxDist: 1200 },
-    { category: "5K", minDist: 4700, maxDist: 5400 },
-    { category: "10K", minDist: 9500, maxDist: 10600 },
-    { category: "Half Marathon (21.1K)", minDist: 20500, maxDist: 21800 },
-    { category: "Marathon (42.2K)", minDist: 41500, maxDist: 43500 },
+    { category: "1K", minDist: 900, maxDist: 1300 },
+    { category: "5K", minDist: 4600, maxDist: 5500 },
+    { category: "10K", minDist: 9400, maxDist: 10800 },
+    { category: "Half Marathon (21.1K)", minDist: 20300, maxDist: 22500 },
+    { category: "Marathon (42.2K)", minDist: 41000, maxDist: 44000 },
   ];
 
   const results: PersonalRecordItem[] = [];
 
   for (const cat of categories) {
     const candidates = activities.filter((a) => {
-      const dist = a.distance ?? a.distanceMeters ?? 0;
+      const dist = getValue<number>(a, ["distance", "distanceMeters"]) ?? 0;
       return dist >= cat.minDist && dist <= cat.maxDist;
     });
 
     if (candidates.length > 0) {
       // Cari durasi tercepat
       candidates.sort((a, b) => {
-        const durA = a.duration ?? a.durationSeconds ?? Infinity;
-        const durB = b.duration ?? b.durationSeconds ?? Infinity;
+        const durA = getValue<number>(a, ["duration", "durationSeconds"]) ?? Infinity;
+        const durB = getValue<number>(b, ["duration", "durationSeconds"]) ?? Infinity;
         return durA - durB;
       });
 
       const best = candidates[0];
-      const dur = best.duration ?? best.durationSeconds ?? 0;
-      const dist = best.distance ?? best.distanceMeters ?? 0;
+      const dur = getValue<number>(best, ["duration", "durationSeconds"]) ?? 0;
+      const dist = getValue<number>(best, ["distance", "distanceMeters"]) ?? 0;
       const speed = dur > 0 ? dist / dur : 0;
+      const actId = getValue<number>(best, ["activityId", "id"]) ?? 0;
 
       results.push({
         category: cat.category,
-        activityId: best.activityId ?? best.id,
-        activityName: best.activityName ?? best.name ?? `Aktivitas #${best.activityId}`,
-        date: best.startTimeLocal ?? best.startTimeGMT ?? "-",
+        activityId: actId,
+        activityName: getValue<string>(best, ["activityName", "name"]) ?? `Aktivitas #${actId}`,
+        date: getValue<string>(best, ["startTimeLocal", "startTimeGMT"]) ?? "-",
         distanceMeters: Math.round(dist),
         durationSeconds: Math.round(dur),
         durationFormatted: formatDuration(dur),
         paceFormatted: formatPaceFromSpeed(speed),
-        avgHeartRate: best.averageHR ?? best.averageHeartRate,
+        avgHeartRate: getValue<number>(best, ["averageHR", "averageHeartRate"]),
       });
     }
   }
 
   // Tambahkan Longest Run
-  let longestAct: any = undefined;
+  let longestAct: ActivityRawInput | undefined = undefined;
   let maxDistance = 0;
 
   for (const a of activities) {
-    const dist = a.distance ?? a.distanceMeters ?? 0;
+    const dist = getValue<number>(a, ["distance", "distanceMeters"]) ?? 0;
     if (dist > maxDistance) {
       maxDistance = dist;
       longestAct = a;
@@ -339,18 +385,19 @@ export function findPersonalRecords(activities: any[]): PersonalRecordItem[] {
   }
 
   if (longestAct && maxDistance > 0) {
-    const dur = longestAct.duration ?? longestAct.durationSeconds ?? 0;
+    const dur = getValue<number>(longestAct, ["duration", "durationSeconds"]) ?? 0;
     const speed = dur > 0 ? maxDistance / dur : 0;
+    const actId = getValue<number>(longestAct, ["activityId", "id"]) ?? 0;
     results.push({
       category: "Longest Run",
-      activityId: longestAct.activityId ?? longestAct.id,
-      activityName: longestAct.activityName ?? longestAct.name ?? `Aktivitas #${longestAct.activityId}`,
-      date: longestAct.startTimeLocal ?? longestAct.startTimeGMT ?? "-",
+      activityId: actId,
+      activityName: getValue<string>(longestAct, ["activityName", "name"]) ?? `Aktivitas #${actId}`,
+      date: getValue<string>(longestAct, ["startTimeLocal", "startTimeGMT"]) ?? "-",
       distanceMeters: Math.round(maxDistance),
       durationSeconds: Math.round(dur),
       durationFormatted: formatDuration(dur),
       paceFormatted: formatPaceFromSpeed(speed),
-      avgHeartRate: longestAct.averageHR ?? longestAct.averageHeartRate,
+      avgHeartRate: getValue<number>(longestAct, ["averageHR", "averageHeartRate"]),
     });
   }
 
