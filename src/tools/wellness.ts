@@ -49,12 +49,14 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
           bodyBattery: {
             charged: bbData?.charged ?? 0,
             drained: bbData?.drained ?? 0,
-            highest: bbData?.bodyBatteryValuesArray
-              ? Math.max(...bbData.bodyBatteryValuesArray.map((v) => v[1]))
-              : 0,
-            lowest: bbData?.bodyBatteryValuesArray
-              ? Math.min(...bbData.bodyBatteryValuesArray.map((v) => v[1]))
-              : 0,
+            highest:
+              bbData?.bodyBatteryValuesArray && bbData.bodyBatteryValuesArray.length > 0
+                ? Math.max(...bbData.bodyBatteryValuesArray.map((v) => v[1]))
+                : 0,
+            lowest:
+              bbData?.bodyBatteryValuesArray && bbData.bodyBatteryValuesArray.length > 0
+                ? Math.min(...bbData.bodyBatteryValuesArray.map((v) => v[1]))
+                : 0,
             latest: bbData?.bodyBatteryValuesArray?.slice(-1)[0]?.[1],
           },
           sleep: {
