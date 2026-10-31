@@ -53,4 +53,20 @@ describe("Live Running Science Integration", () => {
       expect(longest?.distanceMeters).toBeGreaterThan(5000);
     }
   }, 20000);
+
+  it("harus berhasil memanggil getSleepSummariesRange pada rentang tepat di batas (31 hari) dan batas + 1 (32 hari)", async () => {
+    const client = new GarminHttpClient({ isSandbox: false });
+
+    // 1. Tepat di batas resmi spec (31 hari inklusif: 30 September s.d. 30 Oktober 2026)
+    const res31 = await client.getSleepSummariesRange("2026-09-30", "2026-10-30");
+    expect("error" in res31 && res31.error).toBeFalsy();
+
+    // 2. Batas + 1 (32 hari inklusif: 29 September s.d. 30 Oktober 2026 -> dipicu chunking 2 request)
+    const res32 = await client.getSleepSummariesRange("2026-09-29", "2026-10-30");
+    expect("error" in res32 && res32.error).toBeFalsy();
+
+    if (!("error" in res32) && Array.isArray(res32.data)) {
+      expect(res32.data.length).toBeGreaterThan(0);
+    }
+  }, 30000);
 });

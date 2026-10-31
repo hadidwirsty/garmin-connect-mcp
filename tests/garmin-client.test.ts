@@ -139,4 +139,44 @@ describe("GarminHttpClient (TDD)", () => {
       expect.anything(),
     );
   });
+
+  it("harus menggunakan chunking otomatis pada getSleepSummariesRange bila rentang > 31 hari", async () => {
+    const mockAuthManager = {
+      getAccessToken: vi.fn().mockResolvedValue("valid_token"),
+      invalidateToken: vi.fn(),
+    } as unknown as GarminAuthManager;
+
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-type": "application/json" }),
+        json: async () => [{ calendarDate: "2026-09-01", sleepTimeSeconds: 28000 }],
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-type": "application/json" }),
+        json: async () => [{ calendarDate: "2026-10-05", sleepTimeSeconds: 27000 }],
+      });
+
+    const client = new GarminHttpClient({
+      baseUrl: "https://personal.connectapi.garmin.com",
+      authManager: mockAuthManager,
+      fetchFn: mockFetch as unknown as typeof fetch,
+      isSandbox: false,
+    });
+
+    // 2026-09-01 s.d. 2026-10-10 = 40 hari inklusif (> 31 hari)
+    const result = await client.getSleepSummariesRange("2026-09-01", "2026-10-10");
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(result).toEqual({
+      data: [
+        { calendarDate: "2026-09-01", sleepTimeSeconds: 28000 },
+        { calendarDate: "2026-10-05", sleepTimeSeconds: 27000 },
+      ],
+    });
+  });
 });

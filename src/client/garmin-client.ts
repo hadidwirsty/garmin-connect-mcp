@@ -6,6 +6,14 @@
 import { GarminAuthManager } from "./auth.js";
 import { GARMIN_ENDPOINTS, buildEndpoint } from "./endpoints.js";
 import { MockGarminClient } from "./mock-client.js";
+import {
+  fetchChunkedRange,
+  mergeBodyBatteryReports,
+  mergeHrvRangeData,
+  mergeSleepSummaries,
+  mergeStressRange,
+  mergeWeightRangeData,
+} from "./range.js";
 import { config } from "../config.js";
 
 import type {
@@ -140,8 +148,15 @@ export class GarminHttpClient {
     chunks?: number,
   ): Promise<ApiResult<GarminBodyBatteryReports>> {
     if (this.isSandbox) return this.mockClient.getBodyBattery(startDate, endDate, chunks);
-    return this.request<GarminBodyBatteryReports>(GARMIN_ENDPOINTS.BODY_BATTERY, {
-      params: { startDate, endDate, chunks },
+    return fetchChunkedRange<GarminBodyBatteryReports>({
+      endpoint: GARMIN_ENDPOINTS.BODY_BATTERY,
+      startDate,
+      endDate,
+      fetchFn: (s, e) =>
+        this.request<GarminBodyBatteryReports>(GARMIN_ENDPOINTS.BODY_BATTERY, {
+          params: { startDate: s, endDate: e, chunks },
+        }),
+      mergeFn: mergeBodyBatteryReports,
     });
   }
 
@@ -232,16 +247,31 @@ export class GarminHttpClient {
     endDate: string,
   ): Promise<ApiResult<GarminSleepSummaryItem[]>> {
     if (this.isSandbox) return this.mockClient.getSleepSummariesRange(startDate, endDate);
-    return this.request<GarminSleepSummaryItem[]>(GARMIN_ENDPOINTS.SLEEP_SUMMARIES_RANGE, {
-      params: { startDate, endDate },
+    return fetchChunkedRange<GarminSleepSummaryItem[]>({
+      endpoint: GARMIN_ENDPOINTS.SLEEP_SUMMARIES_RANGE,
+      startDate,
+      endDate,
+      fetchFn: (s, e) =>
+        this.request<GarminSleepSummaryItem[]>(GARMIN_ENDPOINTS.SLEEP_SUMMARIES_RANGE, {
+          params: { startDate: s, endDate: e },
+        }),
+      mergeFn: mergeSleepSummaries,
     });
   }
 
   public async getHrvRange(fromDate: string, toDate: string): Promise<ApiResult<GarminHrvRangeData>> {
     if (this.isSandbox) return this.mockClient.getHrvRange(fromDate, toDate);
-    return this.request<GarminHrvRangeData>(
-      buildEndpoint(GARMIN_ENDPOINTS.HRV_RANGE, { fromDate, toDate }),
-    );
+    return fetchChunkedRange<GarminHrvRangeData>({
+      endpoint: GARMIN_ENDPOINTS.HRV_RANGE,
+      startDate: fromDate,
+      endDate: toDate,
+      adaptive: true,
+      fetchFn: (s, e) =>
+        this.request<GarminHrvRangeData>(
+          buildEndpoint(GARMIN_ENDPOINTS.HRV_RANGE, { fromDate: s, toDate: e }),
+        ),
+      mergeFn: mergeHrvRangeData,
+    });
   }
 
   public async getStressRange(
@@ -249,9 +279,16 @@ export class GarminHttpClient {
     endDate: string,
   ): Promise<ApiResult<GarminStressRangeItem[]>> {
     if (this.isSandbox) return this.mockClient.getStressRange(startDate, endDate);
-    return this.request<GarminStressRangeItem[]>(
-      buildEndpoint(GARMIN_ENDPOINTS.STRESS_RANGE, { startDate, endDate }),
-    );
+    return fetchChunkedRange<GarminStressRangeItem[]>({
+      endpoint: GARMIN_ENDPOINTS.STRESS_RANGE,
+      startDate,
+      endDate,
+      fetchFn: (s, e) =>
+        this.request<GarminStressRangeItem[]>(
+          buildEndpoint(GARMIN_ENDPOINTS.STRESS_RANGE, { startDate: s, endDate: e }),
+        ),
+      mergeFn: mergeStressRange,
+    });
   }
 
   public async getWeightRange(
@@ -259,9 +296,17 @@ export class GarminHttpClient {
     endDate: string,
   ): Promise<ApiResult<GarminWeightRangeData>> {
     if (this.isSandbox) return this.mockClient.getWeightRange(startDate, endDate);
-    return this.request<GarminWeightRangeData>(
-      buildEndpoint(GARMIN_ENDPOINTS.WEIGHT_RANGE, { startDate, endDate }),
-    );
+    return fetchChunkedRange<GarminWeightRangeData>({
+      endpoint: GARMIN_ENDPOINTS.WEIGHT_RANGE,
+      startDate,
+      endDate,
+      adaptive: true,
+      fetchFn: (s, e) =>
+        this.request<GarminWeightRangeData>(
+          buildEndpoint(GARMIN_ENDPOINTS.WEIGHT_RANGE, { startDate: s, endDate: e }),
+        ),
+      mergeFn: mergeWeightRangeData,
+    });
   }
 
   public async getActivityWorkouts(activityId: number): Promise<ApiResult<GarminWorkoutSummary[]>> {
