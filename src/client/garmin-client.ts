@@ -4,6 +4,7 @@
  */
 
 import { GarminAuthManager } from "./auth.js";
+import { GARMIN_ENDPOINTS, buildEndpoint } from "./endpoints.js";
 import { MockGarminClient } from "./mock-client.js";
 import { config } from "../config.js";
 
@@ -128,7 +129,7 @@ export class GarminHttpClient {
 
   public async getDailySummary(date: string): Promise<ApiResult<GarminDailySummary>> {
     if (this.isSandbox) return this.mockClient.getDailySummary(date);
-    return this.request<GarminDailySummary>("/usersummary-service/usersummary/daily", {
+    return this.request<GarminDailySummary>(GARMIN_ENDPOINTS.DAILY_SUMMARY, {
       params: { calendarDate: date },
     });
   }
@@ -139,29 +140,28 @@ export class GarminHttpClient {
     chunks?: number,
   ): Promise<ApiResult<GarminBodyBatteryReports>> {
     if (this.isSandbox) return this.mockClient.getBodyBattery(startDate, endDate, chunks);
-    return this.request<GarminBodyBatteryReports>(
-      "/wellness-service/wellness/bodyBattery/reports/daily",
-      {
-        params: { startDate, endDate, chunks },
-      },
-    );
+    return this.request<GarminBodyBatteryReports>(GARMIN_ENDPOINTS.BODY_BATTERY, {
+      params: { startDate, endDate, chunks },
+    });
   }
 
   public async getSleep(date: string): Promise<ApiResult<GarminDailySleep>> {
     if (this.isSandbox) return this.mockClient.getSleep(date);
-    return this.request<GarminDailySleep>("/sleep-service/sleep/dailySleep", {
+    return this.request<GarminDailySleep>(GARMIN_ENDPOINTS.SLEEP_DAILY, {
       params: { date },
     });
   }
 
   public async getHrv(date: string): Promise<ApiResult<GarminHrvData>> {
     if (this.isSandbox) return this.mockClient.getHrv(date);
-    return this.request<GarminHrvData>(`/hrv-service/hrv/${date}`);
+    return this.request<GarminHrvData>(
+      buildEndpoint(GARMIN_ENDPOINTS.HRV_DAILY, { calendarDate: date }),
+    );
   }
 
   public async getHeartRateZones(): Promise<ApiResult<GarminHeartRateZone[]>> {
     if (this.isSandbox) return this.mockClient.getHeartRateZones();
-    return this.request<GarminHeartRateZone[]>("/biometric-service/heartRateZones/v2");
+    return this.request<GarminHeartRateZone[]>(GARMIN_ENDPOINTS.HEART_RATE_ZONES);
   }
 
   public async searchActivities(
@@ -169,7 +169,7 @@ export class GarminHttpClient {
   ): Promise<ApiResult<GarminActivitySummary[]>> {
     if (this.isSandbox) return this.mockClient.searchActivities();
     return this.request<GarminActivitySummary[]>(
-      "/activitylist-service/activities/search/activities",
+      GARMIN_ENDPOINTS.ACTIVITIES_SEARCH,
       {
         params: {
           start: params.start,
@@ -186,36 +186,45 @@ export class GarminHttpClient {
 
   public async getActivityDetails(activityId: number): Promise<ApiResult<GarminActivitySummary>> {
     if (this.isSandbox) return this.mockClient.getActivityDetails(activityId);
-    return this.request<GarminActivitySummary>(`/activity-service/activity/${activityId}`);
+    return this.request<GarminActivitySummary>(
+      buildEndpoint(GARMIN_ENDPOINTS.ACTIVITY_DETAILS, { activityId }),
+    );
   }
 
   public async downloadActivityFit(activityId: number): Promise<ApiResult<ArrayBuffer>> {
     if (this.isSandbox) return this.mockClient.downloadActivityFit(activityId);
-    return this.request<ArrayBuffer>(`/download-service/files/activity/${activityId}`, {
-      responseType: "arrayBuffer",
-    });
+    return this.request<ArrayBuffer>(
+      buildEndpoint(GARMIN_ENDPOINTS.ACTIVITY_FIT_DOWNLOAD, { activityId }),
+      {
+        responseType: "arrayBuffer",
+      },
+    );
   }
 
   public async getFitnessAge(date: string): Promise<ApiResult<GarminFitnessAge>> {
     if (this.isSandbox) return this.mockClient.getFitnessAge(date);
-    return this.request<GarminFitnessAge>(`/fitnessage-service/fitnessage/v2/${date}`);
+    return this.request<GarminFitnessAge>(
+      buildEndpoint(GARMIN_ENDPOINTS.FITNESS_AGE, { calendarDate: date }),
+    );
   }
 
   public async getUserProfile(): Promise<ApiResult<GarminUserProfileSettings>> {
     if (this.isSandbox) return this.mockClient.getUserProfile();
-    return this.request<GarminUserProfileSettings>("/userprofile-service/userprofile/settings");
+    return this.request<GarminUserProfileSettings>(GARMIN_ENDPOINTS.USER_PROFILE);
   }
 
   public async getDailyHeartRateIntraday(date: string): Promise<ApiResult<GarminDailyHeartRate>> {
     if (this.isSandbox) return this.mockClient.getDailyHeartRateIntraday(date);
-    return this.request<GarminDailyHeartRate>("/wellness-service/wellness/dailyHeartRate", {
+    return this.request<GarminDailyHeartRate>(GARMIN_ENDPOINTS.DAILY_HEART_RATE, {
       params: { date },
     });
   }
 
   public async getSpo2(date: string): Promise<ApiResult<GarminSpo2Data>> {
     if (this.isSandbox) return this.mockClient.getSpo2(date);
-    return this.request<GarminSpo2Data>(`/wellness-service/wellness/daily/spo2acclimation/${date}`);
+    return this.request<GarminSpo2Data>(
+      buildEndpoint(GARMIN_ENDPOINTS.SPO2_DAILY, { calendarDate: date }),
+    );
   }
 
   public async getSleepSummariesRange(
@@ -223,14 +232,16 @@ export class GarminHttpClient {
     endDate: string,
   ): Promise<ApiResult<GarminSleepSummaryItem[]>> {
     if (this.isSandbox) return this.mockClient.getSleepSummariesRange(startDate, endDate);
-    return this.request<GarminSleepSummaryItem[]>("/sleep-service/sleep/dailySleepSummariesByDate", {
+    return this.request<GarminSleepSummaryItem[]>(GARMIN_ENDPOINTS.SLEEP_SUMMARIES_RANGE, {
       params: { startDate, endDate },
     });
   }
 
   public async getHrvRange(fromDate: string, toDate: string): Promise<ApiResult<GarminHrvRangeData>> {
     if (this.isSandbox) return this.mockClient.getHrvRange(fromDate, toDate);
-    return this.request<GarminHrvRangeData>(`/hrv-service/hrv/daily/${fromDate}/${toDate}`);
+    return this.request<GarminHrvRangeData>(
+      buildEndpoint(GARMIN_ENDPOINTS.HRV_RANGE, { fromDate, toDate }),
+    );
   }
 
   public async getStressRange(
@@ -239,7 +250,7 @@ export class GarminHttpClient {
   ): Promise<ApiResult<GarminStressRangeItem[]>> {
     if (this.isSandbox) return this.mockClient.getStressRange(startDate, endDate);
     return this.request<GarminStressRangeItem[]>(
-      `/usersummary-service/stats/stress/daily/${startDate}/${endDate}`,
+      buildEndpoint(GARMIN_ENDPOINTS.STRESS_RANGE, { startDate, endDate }),
     );
   }
 
@@ -248,12 +259,16 @@ export class GarminHttpClient {
     endDate: string,
   ): Promise<ApiResult<GarminWeightRangeData>> {
     if (this.isSandbox) return this.mockClient.getWeightRange(startDate, endDate);
-    return this.request<GarminWeightRangeData>(`/weight-service/weight/range/${startDate}/${endDate}`);
+    return this.request<GarminWeightRangeData>(
+      buildEndpoint(GARMIN_ENDPOINTS.WEIGHT_RANGE, { startDate, endDate }),
+    );
   }
 
   public async getActivityWorkouts(activityId: number): Promise<ApiResult<GarminWorkoutSummary[]>> {
     if (this.isSandbox) return this.mockClient.getActivityWorkouts(activityId);
-    return this.request<GarminWorkoutSummary[]>(`/activity-service/activity/${activityId}/workouts`);
+    return this.request<GarminWorkoutSummary[]>(
+      buildEndpoint(GARMIN_ENDPOINTS.ACTIVITY_WORKOUTS, { activityId }),
+    );
   }
 }
 
