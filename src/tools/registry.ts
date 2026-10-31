@@ -143,3 +143,137 @@ export const KNOWN_GAPS = {
       "Target berat badan (weight goal) efektif ditunda sementara karena bukan metrik utama analisis performa endurance.",
   },
 } as const satisfies Partial<Record<MethodPath, KnownGapEntry>>;
+
+export interface CoverageAuditResult {
+  valid: boolean;
+  serverToolsMissingFromRegistry: string[];
+  registryEndpointsMissingFromSpec: string[];
+  unhandledSpecEndpoints: string[];
+  ratchetAllowlistViolations: string[];
+  ratchetKnownGapsViolations: string[];
+  invalidReasonViolations: string[];
+  summary: {
+    coveredEndpointsCount: number;
+    allowlistCount: number;
+    knownGapsCount: number;
+    totalSpecEndpointsCount: number;
+  };
+}
+
+/**
+ * Mengekstrak semua "METHOD path" dari OpenAPI spec object.
+ */
+export function extractSpecMethodPaths(spec: {
+  paths?: Record<string, Record<string, unknown>>;
+}): MethodPath[] {
+  const methodPaths: MethodPath[] = [];
+  for (const [routePath, methods] of Object.entries(spec.paths ?? {})) {
+    for (const method of Object.keys(methods)) {
+      if (["get", "post", "put", "delete", "patch"].includes(method.toLowerCase())) {
+        methodPaths.push(`${method.toUpperCase()} ${routePath}` as MethodPath);
+      }
+    }
+  }
+  return methodPaths.sort();
+}
+
+/**
+ * Fungsi murni untuk mengaudit kesesuaian antara OpenAPI spec, registry tools,
+ * allowlist out-of-scope, dan known gaps beserta mekanisme ratchet.
+ */
+export function auditCoverage(
+  spec: { paths?: Record<string, Record<string, unknown>> },
+  registry: Record<string, MethodPath[]>,
+  allowlist: Partial<Record<MethodPath, string>>,
+  knownGaps: Partial<Record<MethodPath, KnownGapEntry>>,
+  registeredServerTools?: string[],
+): CoverageAuditResult {
+  const specMethodPaths = extractSpecMethodPaths(spec);
+  const coveredToolEndpoints = new Set<MethodPath>(Object.values(registry).flat());
+
+  const serverToolsMissingFromRegistry: string[] = [];
+  if (registeredServerTools) {
+    const registryTools = Object.keys(registry);
+    for (const tool of registeredServerTools) {
+      if (!registryTools.includes(tool)) {
+        serverToolsMissingFromRegistry.push(tool);
+      }
+    }
+  }
+
+  const registryEndpointsMissingFromSpec: string[] = [];
+  for (const [toolName, endpoints] of Object.entries(registry)) {
+    for (const ep of endpoints) {
+      if (!specMethodPaths.includes(ep)) {
+        registryEndpointsMissingFromSpec.push(`${toolName} -> ${ep}`);
+      }
+    }
+  }
+
+  const unhandledSpecEndpoints: string[] = [];
+  for (const specEp of specMethodPaths) {
+    const hasTool = coveredToolEndpoints.has(specEp);
+    const isOutOfScope = specEp in allowlist;
+    const isKnownGap = specEp in knownGaps;
+
+    if (!hasTool && !isOutOfScope && !isKnownGap) {
+      unhandledSpecEndpoints.push(specEp);
+    }
+  }
+
+  const ratchetAllowlistViolations: string[] = [];
+  for (const allowEp of Object.keys(allowlist) as MethodPath[]) {
+    if (!specMethodPaths.includes(allowEp)) {
+      ratchetAllowlistViolations.push(`${allowEp} (tidak ada di spec)`);
+    }
+    if (coveredToolEndpoints.has(allowEp)) {
+      ratchetAllowlistViolations.push(`${allowEp} (sudah memiliki tool aktif)`);
+    }
+  }
+
+  const ratchetKnownGapsViolations: string[] = [];
+  for (const gapEp of Object.keys(knownGaps) as MethodPath[]) {
+    if (!specMethodPaths.includes(gapEp)) {
+      ratchetKnownGapsViolations.push(`${gapEp} (tidak ada di spec)`);
+    }
+    if (coveredToolEndpoints.has(gapEp)) {
+      ratchetKnownGapsViolations.push(`${gapEp} (sudah memiliki tool aktif)`);
+    }
+  }
+
+  const invalidReasonViolations: string[] = [];
+  for (const [ep, reason] of Object.entries(allowlist)) {
+    if (!reason || typeof reason !== "string" || reason.trim().length < 10) {
+      invalidReasonViolations.push(`Allowlist ${ep}: alasan tidak memadai`);
+    }
+  }
+  for (const [ep, gap] of Object.entries(knownGaps)) {
+    if (!gap?.reason || typeof gap.reason !== "string" || gap.reason.trim().length < 10) {
+      invalidReasonViolations.push(`KnownGap ${ep}: alasan tidak memadai`);
+    }
+  }
+
+  const valid =
+    serverToolsMissingFromRegistry.length === 0 &&
+    registryEndpointsMissingFromSpec.length === 0 &&
+    unhandledSpecEndpoints.length === 0 &&
+    ratchetAllowlistViolations.length === 0 &&
+    ratchetKnownGapsViolations.length === 0 &&
+    invalidReasonViolations.length === 0;
+
+  return {
+    valid,
+    serverToolsMissingFromRegistry,
+    registryEndpointsMissingFromSpec,
+    unhandledSpecEndpoints,
+    ratchetAllowlistViolations,
+    ratchetKnownGapsViolations,
+    invalidReasonViolations,
+    summary: {
+      coveredEndpointsCount: coveredToolEndpoints.size,
+      allowlistCount: Object.keys(allowlist).length,
+      knownGapsCount: Object.keys(knownGaps).length,
+      totalSpecEndpointsCount: specMethodPaths.length,
+    },
+  };
+}

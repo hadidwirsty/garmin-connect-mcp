@@ -3,9 +3,11 @@ import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { describe, expect, it } from "vitest";
 
+import { GarminHttpClient } from "../src/client/garmin-client.js";
 import { registerActivityTools } from "../src/tools/activities.js";
 import {
   ALLOWLIST_OUT_OF_SCOPE,
+  auditCoverage,
   KNOWN_GAPS,
   TOOL_ENDPOINT_REGISTRY,
 } from "../src/tools/registry.js";
@@ -15,26 +17,9 @@ import { registerWellnessTools } from "../src/tools/wellness.js";
 import type { MethodPath } from "../src/tools/registry.js";
 
 /**
- * Helper untuk mengekstrak semua "METHOD path" dari OpenAPI spec object.
- */
-export function extractSpecMethodPaths(spec: {
-  paths?: Record<string, Record<string, unknown>>;
-}): MethodPath[] {
-  const methodPaths: MethodPath[] = [];
-  for (const [routePath, methods] of Object.entries(spec.paths ?? {})) {
-    for (const method of Object.keys(methods)) {
-      if (["get", "post", "put", "delete", "patch"].includes(method.toLowerCase())) {
-        methodPaths.push(`${method.toUpperCase()} ${routePath}` as MethodPath);
-      }
-    }
-  }
-  return methodPaths.sort();
-}
-
-/**
  * Mengambil daftar nama seluruh tool MCP yang terdaftar di McpServer.
  */
-export function getRegisteredServerTools(): string[] {
+function getRegisteredServerTools(): string[] {
   const server = new McpServer({ name: "coverage-audit", version: "0.1.0" });
   registerWellnessTools(server);
   registerActivityTools(server);
@@ -47,122 +32,242 @@ export function getRegisteredServerTools(): string[] {
   return Object.keys(registered ?? {}).sort();
 }
 
-describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1)", () => {
+/**
+ * Mengonversi template path OpenAPI (mis. "/hrv-service/hrv/{calendarDate}")
+ * menjadi RegExp wildcard untuk mencocokkan path aktual saat runtime.
+ */
+function routeTemplateToRegex(template: string): RegExp {
+  const escaped = template.replace(/[-/\\^$*+?.()|[\]{}]/g, (m) =>
+    m === "{" || m === "}" ? m : "\\" + m,
+  );
+  const regexStr = "^" + escaped.replace(/\{[^}]+\}/g, "[^/]+") + "$";
+  return new RegExp(regexStr);
+}
+
+describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
   const specPath = path.resolve(process.cwd(), "docs/openapi.json");
   const rawSpec = fs.readFileSync(specPath, "utf-8");
   const openApiDoc = JSON.parse(rawSpec) as {
     paths?: Record<string, Record<string, unknown>>;
   };
-  const specMethodPaths = extractSpecMethodPaths(openApiDoc);
 
-  // Kumpulan seluruh endpoint unik yang dipanggil oleh 20 tools di registry
-  const coveredToolEndpoints = new Set<MethodPath>(
-    Object.values(TOOL_ENDPOINT_REGISTRY).flat(),
-  );
-
-  it("1. setiap tool yang terdaftar di server ada di registry", () => {
+  it("1. auditCoverage harus LULUS hijau pada spesifikasi resmi Garmin dan registry tool", () => {
     const serverTools = getRegisteredServerTools();
-    const registryTools = Object.keys(TOOL_ENDPOINT_REGISTRY);
+    const result = auditCoverage(
+      openApiDoc,
+      TOOL_ENDPOINT_REGISTRY,
+      ALLOWLIST_OUT_OF_SCOPE,
+      KNOWN_GAPS,
+      serverTools,
+    );
 
-    expect(serverTools.length).toBe(20);
-    expect(registryTools.length).toBe(20);
+    expect(result.serverToolsMissingFromRegistry).toEqual([]);
+    expect(result.registryEndpointsMissingFromSpec).toEqual([]);
+    expect(result.unhandledSpecEndpoints).toEqual([]);
+    expect(result.ratchetAllowlistViolations).toEqual([]);
+    expect(result.ratchetKnownGapsViolations).toEqual([]);
+    expect(result.invalidReasonViolations).toEqual([]);
+    expect(result.valid).toBe(true);
 
-    for (const toolName of serverTools) {
-      expect(
-        registryTools.includes(toolName),
-        `Tool "${toolName}" terdaftar di McpServer namun tidak ditemukan di TOOL_ENDPOINT_REGISTRY!`,
-      ).toBe(true);
-
-      const endpoints = TOOL_ENDPOINT_REGISTRY[toolName];
-      expect(
-        endpoints && endpoints.length > 0,
-        `Tool "${toolName}" di registry tidak memiliki mapping endpoint!`,
-      ).toBe(true);
-    }
+    expect(result.summary.coveredEndpointsCount).toBe(17);
+    expect(result.summary.allowlistCount).toBe(2);
+    expect(result.summary.knownGapsCount).toBe(7);
+    expect(result.summary.totalSpecEndpointsCount).toBe(26);
   });
 
-  it("2. setiap endpoint di registry ada di spec (guard terhadap typo)", () => {
-    for (const [toolName, endpoints] of Object.entries(TOOL_ENDPOINT_REGISTRY)) {
-      for (const ep of endpoints) {
+  describe("2. Tes Permanen Fungsi Murni auditCoverage (Negative In-Memory Specs)", () => {
+    it("harus GAGAL jika ada endpoint baru di spec yang belum ditangani (unhandled)", () => {
+      const fakeSpec = {
+        ...openApiDoc,
+        paths: {
+          ...openApiDoc.paths,
+          "/unknown-service/new/feature": {
+            get: { description: "Endpoint baru yang belum punya tool" },
+          },
+        },
+      };
+
+      const result = auditCoverage(
+        fakeSpec,
+        TOOL_ENDPOINT_REGISTRY,
+        ALLOWLIST_OUT_OF_SCOPE,
+        KNOWN_GAPS,
+      );
+
+      expect(result.valid).toBe(false);
+      expect(result.unhandledSpecEndpoints).toContain("GET /unknown-service/new/feature");
+    });
+
+    it("harus GAGAL jika ada entri ratchet KNOWN_GAPS yang sudah memiliki tool aktif", () => {
+      // Simulasikan ada tool yang memanggil steps range (Gap A) padahal masih tercatat di KNOWN_GAPS
+      const fakeRegistryWithEarlyTool = {
+        ...TOOL_ENDPOINT_REGISTRY,
+        garmin_get_steps_range: [
+          "GET /usersummary-service/stats/steps/daily/{startDate}/{endDate}" as MethodPath,
+        ],
+      };
+
+      const result = auditCoverage(
+        openApiDoc,
+        fakeRegistryWithEarlyTool,
+        ALLOWLIST_OUT_OF_SCOPE,
+        KNOWN_GAPS,
+      );
+
+      expect(result.valid).toBe(false);
+      expect(result.ratchetKnownGapsViolations).toContain(
+        "GET /usersummary-service/stats/steps/daily/{startDate}/{endDate} (sudah memiliki tool aktif)",
+      );
+    });
+
+    it("harus GAGAL jika entri allowlist atau known gaps dihapus dari spec", () => {
+      // Spec kosong tanpa rute apa pun
+      const emptySpec = { paths: {} };
+
+      const result = auditCoverage(
+        emptySpec,
+        TOOL_ENDPOINT_REGISTRY,
+        ALLOWLIST_OUT_OF_SCOPE,
+        KNOWN_GAPS,
+      );
+
+      expect(result.valid).toBe(false);
+      expect(result.ratchetAllowlistViolations.length).toBeGreaterThan(0);
+      expect(result.ratchetKnownGapsViolations.length).toBeGreaterThan(0);
+    });
+
+    it("harus GAGAL jika alasan allowlist atau known gaps tidak memadai (< 10 karakter)", () => {
+      const invalidAllowlist = {
+        ...ALLOWLIST_OUT_OF_SCOPE,
+        ["GET /periodichealth-service/menstrualcycle/summary/{calendarDate}" as MethodPath]:
+          "pendek",
+      };
+
+      const result = auditCoverage(
+        openApiDoc,
+        TOOL_ENDPOINT_REGISTRY,
+        invalidAllowlist,
+        KNOWN_GAPS,
+      );
+
+      expect(result.valid).toBe(false);
+      expect(result.invalidReasonViolations.length).toBeGreaterThan(0);
+    });
+  });
+
+  describe("3. Verifikasi Runtime Pemanggilan HTTP Tool vs Registry", () => {
+    // Matriks argumen minimal valid untuk memicu request HTTP dari seluruh 20 tool
+    const TOOL_RUNTIME_CASES: Record<string, Record<string, unknown>> = {
+      garmin_get_daily_wellness_snapshot: { date: "2026-10-25" },
+      garmin_get_sleep_details: { date: "2026-10-25" },
+      garmin_get_body_battery: { startDate: "2026-10-25", endDate: "2026-10-25" },
+      garmin_get_hrv_data: { date: "2026-10-25" },
+      garmin_get_daily_summary: { date: "2026-10-25" },
+      garmin_get_heart_rate_zones: {},
+      garmin_get_fitness_age: { date: "2026-10-25" },
+      garmin_get_user_profile: {},
+      garmin_get_daily_heart_rate_intraday: { date: "2026-10-25" },
+      garmin_get_spo2_data: { date: "2026-10-25" },
+      garmin_get_sleep_summaries_range: { startDate: "2026-10-25", endDate: "2026-10-25" },
+      garmin_get_hrv_range: { fromDate: "2026-10-25", toDate: "2026-10-25" },
+      garmin_get_stress_range: { startDate: "2026-10-25", endDate: "2026-10-25" },
+      garmin_get_weight_data: { startDate: "2026-10-25", endDate: "2026-10-25" },
+      garmin_search_activities: {},
+      garmin_get_activity_details: { activityId: 12345 },
+      garmin_get_activity_workouts: { activityId: 12345 },
+      garmin_compare_activities: { activityIdA: 12345, activityIdB: 67890 },
+      garmin_get_personal_records: { limit: 10 },
+      // Catatan: garmin_get_activity_streams diuji menggunakan fixture ArrayBuffer minimal
+      // (10 byte), memicu fallback synthetic telemetry generator yang aman untuk testing unit.
+      garmin_get_activity_streams: { activityId: 12345, sampling: "5s" },
+    };
+
+    it("seluruh 20 tool saat dieksekusi harus memanggil persis endpoint yang tercatat di TOOL_ENDPOINT_REGISTRY", async () => {
+      const recordedCalls: Array<{ method: string; pathname: string }> = [];
+
+      const mockFetch = async (url: string | URL | Request, opts?: RequestInit) => {
+        const parsed = new URL(url.toString());
+        recordedCalls.push({
+          method: opts?.method ?? "GET",
+          pathname: parsed.pathname,
+        });
+
+        // Tangani endpoint unduhan biner FIT
+        if (parsed.pathname.includes("/files/activity/")) {
+          return new Response(new ArrayBuffer(10), {
+            status: 200,
+            headers: { "content-type": "application/octet-stream" },
+          });
+        }
+
+        // Default respons JSON valid agar tool parser tidak melempar error
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      };
+
+      const client = new GarminHttpClient({
+        fetchFn: mockFetch as unknown as typeof fetch,
+        isSandbox: false,
+        baseUrl: "https://personal.connectapi.garmin.com",
+        authManager: {
+          getAccessToken: async () => "dummy_mock_token_for_runtime_test",
+          invalidateToken: () => {},
+        } as unknown as GarminHttpClient["authManager"],
+      });
+
+      const server = new McpServer({ name: "runtime-audit", version: "0.1.0" });
+      registerWellnessTools(server, client);
+      registerActivityTools(server, client);
+      registerStreamTools(server, client);
+
+      const registeredTools = (
+        server as unknown as {
+          _registeredTools: Record<
+            string,
+            { handler: (args: Record<string, unknown>) => Promise<unknown> }
+          >;
+        }
+      )._registeredTools;
+
+      // Verifikasi seluruh tool tercakup dalam matriks test
+      expect(Object.keys(TOOL_RUNTIME_CASES).sort()).toEqual(
+        Object.keys(registeredTools).sort(),
+      );
+
+      for (const [toolName, args] of Object.entries(TOOL_RUNTIME_CASES)) {
+        recordedCalls.length = 0;
+        await registeredTools[toolName].handler(args);
+
+        const expectedMethodPaths = TOOL_ENDPOINT_REGISTRY[toolName];
         expect(
-          specMethodPaths.includes(ep),
-          `Tool "${toolName}" memetakan endpoint "${ep}" yang TIDAK ADA di docs/openapi.json! (Cek typo)`,
-        ).toBe(true);
+          expectedMethodPaths,
+          `Tool ${toolName} tidak memiliki entri di TOOL_ENDPOINT_REGISTRY!`,
+        ).toBeDefined();
+
+        // Cocokkan panggilan HTTP aktual terhadap template rute yang diharapkan
+        const matchedExpectedTemplates = new Set<string>();
+
+        for (const call of recordedCalls) {
+          for (const expectedTemplate of expectedMethodPaths) {
+            const [method, routeTpl] = expectedTemplate.split(" ");
+            const regex = routeTemplateToRegex(routeTpl);
+            if (call.method === method && regex.test(call.pathname)) {
+              matchedExpectedTemplates.add(expectedTemplate);
+            }
+          }
+        }
+
+        expect(
+          Array.from(matchedExpectedTemplates).sort(),
+          `Ketidakcocokan runtime untuk tool "${toolName}": Panggilan HTTP [${recordedCalls
+            .map((c) => `${c.method} ${c.pathname}`)
+            .join(", ")}] tidak cocok dengan ekspektasi registry [${expectedMethodPaths.join(
+            ", ",
+          )}]`,
+        ).toEqual([...expectedMethodPaths].sort());
       }
-    }
-  });
-
-  it("3. setiap endpoint di spec punya tool, ATAU ada di ALLOWLIST_OUT_OF_SCOPE, ATAU ada di KNOWN_GAPS", () => {
-    const unhandledEndpoints: string[] = [];
-
-    for (const specEp of specMethodPaths) {
-      const hasTool = coveredToolEndpoints.has(specEp);
-      const isOutOfScope = specEp in ALLOWLIST_OUT_OF_SCOPE;
-      const isKnownGap = specEp in KNOWN_GAPS;
-
-      if (!hasTool && !isOutOfScope && !isKnownGap) {
-        unhandledEndpoints.push(specEp);
-      }
-    }
-
-    expect(
-      unhandledEndpoints,
-      `Terdapat endpoint OpenAPI yang belum tercakup, tidak di-allowlist, dan tidak ada di known gaps: ${unhandledEndpoints.join(
-        ", ",
-      )}`,
-    ).toEqual([]);
-
-    // Verifikasi kelayakan alasan tertulis
-    for (const [ep, reason] of Object.entries(ALLOWLIST_OUT_OF_SCOPE)) {
-      expect(
-        typeof reason === "string" && reason.trim().length >= 10,
-        `Alasan out-of-scope untuk "${ep}" tidak memadai (terlalu pendek atau kosong).`,
-      ).toBe(true);
-    }
-
-    for (const [ep, entry] of Object.entries(KNOWN_GAPS)) {
-      expect(
-        typeof entry.reason === "string" && entry.reason.trim().length >= 10,
-        `Alasan known gap untuk "${ep}" tidak memadai (terlalu pendek atau kosong).`,
-      ).toBe(true);
-    }
-  });
-
-  it("4. Ratchet: tes GAGAL jika entri di KNOWN_GAPS atau ALLOWLIST ternyata sudah punya tool, atau sudah tidak ada di spec", () => {
-    // A. Pastikan semua entri di ALLOWLIST_OUT_OF_SCOPE valid
-    for (const allowEp of Object.keys(ALLOWLIST_OUT_OF_SCOPE) as MethodPath[]) {
-      expect(
-        specMethodPaths.includes(allowEp),
-        `Ratchet: "${allowEp}" ada di ALLOWLIST_OUT_OF_SCOPE tetapi sudah tidak ada di OpenAPI spec!`,
-      ).toBe(true);
-
-      expect(
-        coveredToolEndpoints.has(allowEp),
-        `Ratchet: "${allowEp}" ada di ALLOWLIST_OUT_OF_SCOPE tetapi sudah memiliki tool aktif! Hapus dari allowlist.`,
-      ).toBe(false);
-    }
-
-    // B. Pastikan semua entri di KNOWN_GAPS valid
-    for (const gapEp of Object.keys(KNOWN_GAPS) as MethodPath[]) {
-      expect(
-        specMethodPaths.includes(gapEp),
-        `Ratchet: "${gapEp}" ada di KNOWN_GAPS tetapi sudah tidak ada di OpenAPI spec!`,
-      ).toBe(true);
-
-      expect(
-        coveredToolEndpoints.has(gapEp),
-        `Ratchet: "${gapEp}" ada di KNOWN_GAPS tetapi sudah memiliki tool aktif! Hapus dari known gaps.`,
-      ).toBe(false);
-    }
-
-    // C. Verifikasi ekspektasi cakupan matematis
-    expect(coveredToolEndpoints.size).toBe(17);
-    expect(Object.keys(ALLOWLIST_OUT_OF_SCOPE).length).toBe(2);
-    expect(Object.keys(KNOWN_GAPS).length).toBe(7);
-    expect(
-      coveredToolEndpoints.size +
-        Object.keys(ALLOWLIST_OUT_OF_SCOPE).length +
-        Object.keys(KNOWN_GAPS).length,
-    ).toBe(specMethodPaths.length);
+    });
   });
 });
