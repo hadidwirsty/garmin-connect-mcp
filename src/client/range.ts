@@ -21,7 +21,7 @@ export interface DateRangeChunk {
 }
 
 export interface RangeLimitConfig {
-  maxDays: number;
+  maxDays?: number;
   source: "spec" | "adaptive";
   description?: string;
 }
@@ -29,9 +29,11 @@ export interface RangeLimitConfig {
 /**
  * Batas maksimum hari per endpoint rentang tanggal Garmin API.
  * "spec": Angka batas definitif dari kalimat 'up to a maximum of N days|year' pada OpenAPI get.description.
- * "adaptive": Tidak tercantum di spec; menggunakan chunking adaptif dengan bisecting fallback saat HTTP 400.
+ * "adaptive": Tidak tercantum di spec OpenAPI; tidak melakukan pra-pemecahan. Mencoba rentang penuh
+ *             terlebih dahulu, dan membelah dua (bisect) secara adaptif hanya jika server merespons HTTP 400.
  */
 export const RANGE_LIMITS: Record<string, RangeLimitConfig> = {
+  // Sumber Spec Resmi Garmin (OpenAPI get.description)
   [GARMIN_ENDPOINTS.SLEEP_SUMMARIES_RANGE]: {
     maxDays: 31,
     source: "spec",
@@ -47,15 +49,37 @@ export const RANGE_LIMITS: Record<string, RangeLimitConfig> = {
     source: "spec",
     description: "Get daily stress data for a date range, up to a maximum of 28 days.",
   },
-  [GARMIN_ENDPOINTS.HRV_RANGE]: {
+  [GARMIN_ENDPOINTS.STEPS_RANGE]: {
     maxDays: 28,
+    source: "spec",
+    description: "Get daily steps data for a date range, up to a maximum of 28 days.",
+  },
+  [GARMIN_ENDPOINTS.HYDRATION_RANGE]: {
+    maxDays: 31,
+    source: "spec",
+    description: "Get daily hydration data for a date range, up to a maximum of 31 days.",
+  },
+  [GARMIN_ENDPOINTS.DAILY_SUMMARIES_V2]: {
+    maxDays: 365,
+    source: "spec",
+    description: "Get user daily summaries for a date range, up to a maximum of 1 year.",
+  },
+
+  // Sumber Adaptif (Tanpa Batas Eksplisit di Spec - Coba Penuh Dahulu)
+  [GARMIN_ENDPOINTS.HRV_RANGE]: {
     source: "adaptive",
-    description: "Adaptive bisecting fallback untuk endpoint HRV range tanpa batas hari eksplisit di spec.",
+    description:
+      "Endpoint tanpa batas hari eksplisit di spec OpenAPI. Mencoba rentang penuh terlebih dahulu tanpa pra-pemecahan, membelah dua adaptif hanya bila HTTP 400.",
   },
   [GARMIN_ENDPOINTS.WEIGHT_RANGE]: {
-    maxDays: 30,
     source: "adaptive",
-    description: "Adaptive bisecting fallback untuk endpoint weight range tanpa batas hari eksplisit di spec.",
+    description:
+      "Endpoint tanpa batas hari eksplisit di spec OpenAPI. Mencoba rentang penuh terlebih dahulu tanpa pra-pemecahan, membelah dua adaptif hanya bila HTTP 400.",
+  },
+  [GARMIN_ENDPOINTS.WELLNESS_ACTIVITIES_RANGE]: {
+    source: "adaptive",
+    description:
+      "Endpoint wellness activity summaries range tanpa batas hari eksplisit di spec OpenAPI. Mencoba rentang penuh terlebih dahulu tanpa pra-pemecahan, membelah dua adaptif hanya bila HTTP 400.",
   },
 };
 
@@ -230,53 +254,37 @@ export function mergeHrvRangeData(
 export function mergeWeightRangeData(
   chunks: GarminWeightRangeData[],
 ): GarminWeightRangeData {
-  let previousDateWeight: number | undefined = undefined;
-  let nextDateWeight: number | undefined = undefined;
+  if (chunks.length === 0) {
+    return { dailyWeightSummaries: [] };
+  }
+  // Bila tidak dipecah (1 chunk tunggal), kembalikan respons asli server secara utuh
+  if (chunks.length === 1) {
+    return chunks[0];
+  }
+
+  // Jika rentang terpecah menjadi multi-chunk (> 1 chunk):
+  // Jangan membuat estimasi rata-rata palsu (Garmin menghitung WeightAverageDTO secara internal
+  // mencakup BMI, bodyFat, muscleMass, dll.). Hapus field agregat dari hasil gabungan multi-chunk.
+  // Adjacent weights hanya diambil dari batas terluar (chunk awal dan chunk akhir).
   const seenDates = new Set<string>();
   const allSummaries: NonNullable<GarminWeightRangeData["dailyWeightSummaries"]> = [];
 
-  for (let i = 0; i < chunks.length; i++) {
-    const chunk = chunks[i];
-    if (!chunk) continue;
-
-    // Previous date weight diambil dari chunk paling awal
-    if (previousDateWeight === undefined && chunk.previousDateWeight !== undefined) {
-      previousDateWeight = chunk.previousDateWeight;
-    }
-    // Next date weight diambil dari chunk paling akhir yang memiliki nilai
-    if (chunk.nextDateWeight !== undefined) {
-      nextDateWeight = chunk.nextDateWeight;
-    }
-
-    if (Array.isArray(chunk.dailyWeightSummaries)) {
-      for (const item of chunk.dailyWeightSummaries) {
-        if (item && item.calendarDate && !seenDates.has(item.calendarDate)) {
-          seenDates.add(item.calendarDate);
-          allSummaries.push(item);
-        }
+  for (const chunk of chunks) {
+    if (!chunk || !Array.isArray(chunk.dailyWeightSummaries)) continue;
+    for (const item of chunk.dailyWeightSummaries) {
+      if (item && item.calendarDate && !seenDates.has(item.calendarDate)) {
+        seenDates.add(item.calendarDate);
+        allSummaries.push(item);
       }
     }
   }
 
   allSummaries.sort((a, b) => a.calendarDate.localeCompare(b.calendarDate));
 
-  // Hitung ulang totalAverage dari seluruh data harian yang tergabung
-  // untuk mempertahankan kebenaran matematis (bukan rata-rata dari rata-rata).
-  const validWeights = allSummaries
-    .map((s) => s.weight)
-    .filter((w): w is number => typeof w === "number" && !Number.isNaN(w));
-
-  const totalAverage =
-    validWeights.length > 0
-      ? Math.round(
-          (validWeights.reduce((acc, val) => acc + val, 0) / validWeights.length) * 100,
-        ) / 100
-      : undefined;
-
   return {
-    totalAverage,
-    previousDateWeight,
-    nextDateWeight,
+    totalAverage: undefined, // Agregat tidak tersedia untuk rentang yang dipecah ke beberapa chunk
+    previousDateWeight: chunks[0]?.previousDateWeight,
+    nextDateWeight: chunks[chunks.length - 1]?.nextDateWeight,
     dailyWeightSummaries: allSummaries,
   };
 }
@@ -298,8 +306,9 @@ export interface FetchChunkedRangeOptions<T> {
 }
 
 /**
- * Mengambil data rentang tanggal dengan membagi rentang ke dalam potongan berurutan (serial),
- * dan melakukan adaptive bisecting bila server mengembalikan HTTP 400 pada rentang > 1 hari.
+ * Mengambil data rentang tanggal dengan membagi rentang ke dalam potongan berurutan (serial).
+ * Endpoint bersumber 'spec' menggunakan maxDays resmi.
+ * Endpoint bersumber 'adaptive' mencoba rentang penuh lebih dulu dan membelah dua (bisect) bila HTTP 400.
  */
 export async function fetchChunkedRange<T>(
   options: FetchChunkedRangeOptions<T>,
@@ -334,9 +343,16 @@ export async function fetchChunkedRange<T>(
     };
   }
 
-  // 2. Tentukan batas chunking
-  const limit = overrideMaxDays ?? RANGE_LIMITS[endpoint]?.maxDays ?? 28;
-  const initialChunks = splitDateRange(startDate, endDate, limit);
+  // 2. Tentukan batas pra-pemecahan (hanya untuk endpoint bersumber spec atau override eksplisit)
+  const limitConfig = RANGE_LIMITS[endpoint];
+  const effectiveMaxDays =
+    overrideMaxDays ?? (limitConfig?.source === "spec" ? limitConfig.maxDays : undefined);
+
+  // Jika effectiveMaxDays ada (mis. spec resmi), lakukan pra-pemecahan.
+  // Jika adaptive, coba rentang penuh (1 chunk) terlebih dahulu!
+  const initialChunks: DateRangeChunk[] = effectiveMaxDays
+    ? splitDateRange(startDate, endDate, effectiveMaxDays)
+    : [{ startDate, endDate }];
 
   let totalRequests = 0;
   const collectedChunks: T[] = [];

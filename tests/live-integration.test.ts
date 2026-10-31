@@ -54,14 +54,14 @@ describe("Live Running Science Integration", () => {
     }
   }, 20000);
 
-  it("harus berhasil memanggil getSleepSummariesRange pada rentang tepat di batas (31 hari) dan batas + 1 (32 hari)", async () => {
+  it("harus berhasil memanggil getSleepSummariesRange pada rentang 31 hari dan 32 hari tanpa ditolak server", async () => {
     const client = new GarminHttpClient({ isSandbox: false });
 
-    // 1. Tepat di batas resmi spec (31 hari inklusif: 30 September s.d. 30 Oktober 2026)
+    // 1. Rentang 31 hari inklusif (30 September s.d. 30 Oktober 2026): membuktikan request tidak ditolak
     const res31 = await client.getSleepSummariesRange("2026-09-30", "2026-10-30");
     expect("error" in res31 && res31.error).toBeFalsy();
 
-    // 2. Batas + 1 (32 hari inklusif: 29 September s.d. 30 Oktober 2026 -> dipicu chunking 2 request)
+    // 2. Rentang 32 hari inklusif (29 September s.d. 30 Oktober 2026): membuktikan otomatis di-chunking dan tidak ditolak
     const res32 = await client.getSleepSummariesRange("2026-09-29", "2026-10-30");
     expect("error" in res32 && res32.error).toBeFalsy();
 

@@ -269,6 +269,30 @@ describe("Range Helper & Chunking Engine (TDD)", () => {
       expect("data" in res && res.data.hrvSummaries?.length).toBe(2);
     });
 
+    it("endpoint adaptive harus mencoba rentang penuh lebih dulu tanpa pra-pemecahan bila server menerima", async () => {
+      const mockFetch = vi.fn().mockResolvedValue({
+        data: {
+          userProfilePk: 101,
+          hrvSummaries: [{ calendarDate: "2026-01-01", lastNightAvg: 60 }],
+        },
+      });
+
+      // Rentang 90 hari pada endpoint adaptive
+      const res = await fetchChunkedRange<GarminHrvRangeData>({
+        endpoint: "/hrv-service/hrv/daily/{fromDate}/{toDate}",
+        startDate: "2026-01-01",
+        endDate: "2026-03-31", // 90 hari
+        adaptive: true,
+        fetchFn: mockFetch,
+        mergeFn: mergeHrvRangeData,
+      });
+
+      // Karena server tidak merespons 400, harus memanggil tepat 1 kali untuk seluruh rentang
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch).toHaveBeenCalledWith("2026-01-01", "2026-03-31");
+      expect("data" in res && res.data.userProfilePk).toBe(101);
+    });
+
     it("tidak boleh membelah jika rentang sudah 1 hari dan tetap mengembalikan HTTP 400", async () => {
       const mockFetch = vi.fn().mockResolvedValue({
         error: true,
@@ -295,9 +319,33 @@ describe("Range Helper & Chunking Engine (TDD)", () => {
   });
 
   describe("5. Merge Helpers & Aggregate Recalculation", () => {
-    it("mergeWeightRangeData harus menghitung ulang totalAverage dari seluruh data harian yang tergabung", () => {
+    it("mergeWeightRangeData harus mempertahankan totalAverage asli dari server untuk 1 chunk tunggal (unchunked)", () => {
+      const singleChunk: GarminWeightRangeData = {
+        totalAverage: {
+          weight: 71.25,
+          bmi: 22.4,
+          bodyFat: 14.5,
+        } as unknown as number,
+        previousDateWeight: 69.5,
+        nextDateWeight: 70.5,
+        dailyWeightSummaries: [
+          { calendarDate: "2026-10-01", weight: 70.0 },
+          { calendarDate: "2026-10-02", weight: 71.0 },
+        ],
+      };
+
+      const merged = mergeWeightRangeData([singleChunk]);
+      expect(merged).toEqual(singleChunk);
+      expect(merged.totalAverage).toEqual({
+        weight: 71.25,
+        bmi: 22.4,
+        bodyFat: 14.5,
+      });
+    });
+
+    it("mergeWeightRangeData harus menghapus totalAverage jika rentang terpecah menjadi multi-chunk untuk mencegah agregat palsu", () => {
       const chunk1: GarminWeightRangeData = {
-        totalAverage: 70.0,
+        totalAverage: { weight: 70.0 } as unknown as number,
         previousDateWeight: 69.5,
         nextDateWeight: 70.5,
         dailyWeightSummaries: [
@@ -307,7 +355,7 @@ describe("Range Helper & Chunking Engine (TDD)", () => {
       };
 
       const chunk2: GarminWeightRangeData = {
-        totalAverage: 73.0,
+        totalAverage: { weight: 73.0 } as unknown as number,
         previousDateWeight: 71.0,
         nextDateWeight: 74.0,
         dailyWeightSummaries: [
@@ -319,8 +367,8 @@ describe("Range Helper & Chunking Engine (TDD)", () => {
       const merged = mergeWeightRangeData([chunk1, chunk2]);
 
       expect(merged.dailyWeightSummaries?.length).toBe(4);
-      // Rata-rata dari [70, 71, 72, 73] = 286 / 4 = 71.5 kg
-      expect(merged.totalAverage).toBe(71.5);
+      // Field totalAverage wajib dihapus (undefined) karena agregat multi-chunk tidak dapat dihitung ulang dengan benar
+      expect(merged.totalAverage).toBeUndefined();
       // previousDateWeight dari chunk pertama
       expect(merged.previousDateWeight).toBe(69.5);
       // nextDateWeight dari chunk terakhir
