@@ -7,7 +7,9 @@ import type {
   GarminActivitySummary,
   GarminBodyBatteryReports,
   GarminDailyHeartRate,
+  GarminDailyHydration,
   GarminDailySleep,
+  GarminDailySummariesV2Response,
   GarminDailySummary,
   GarminFitnessAge,
   GarminHeartRateZone,
@@ -15,9 +17,11 @@ import type {
   GarminHrvRangeData,
   GarminSleepSummaryItem,
   GarminSpo2Data,
+  GarminStepsDailyStat,
   GarminStressRangeItem,
   GarminUserProfileSettings,
   GarminWeightRangeData,
+  GarminWellnessActivitySummary,
   GarminWorkoutSummary,
 } from "../types/garmin-api.js";
 import type { ApiResult } from "../types/mcp.js";
@@ -333,6 +337,71 @@ export class MockGarminClient {
     return {
       data: [
         { activityId, workoutName: "Sub-Threshold 5x6min", sportType: "RUNNING" },
+      ],
+    };
+  }
+
+  public async getStepsRange(
+    startDate: string,
+    _endDate: string,
+  ): Promise<ApiResult<GarminStepsDailyStat[]>> {
+    return {
+      data: [
+        { calendarDate: startDate, totalSteps: 11450, totalDistance: 9240, stepGoal: 10000 },
+      ],
+    };
+  }
+
+  public async getHydrationRange(
+    startDate: string,
+    _endDate: string,
+  ): Promise<ApiResult<GarminDailyHydration[]>> {
+    return {
+      data: [
+        {
+          calendarDate: startDate,
+          valueInML: 2500,
+          goalInML: 2400,
+          sweatLossInML: 600,
+          activityIntakeInML: 500,
+        },
+      ],
+    };
+  }
+
+  public async getDailySummariesV2(
+    startDate: string,
+    _endDate: string,
+  ): Promise<ApiResult<GarminDailySummariesV2Response>> {
+    return {
+      data: {
+        data: [
+          {
+            calendarDate: startDate,
+            movement: { totalSteps: 11450, stepGoal: 10000, totalDistanceMeters: 9240 },
+            calories: { totalKilocalories: 2420, activeKilocalories: 680, bmrKilocalories: 1740 },
+            heartRate: { restingHeartRate: 48, minHeartRate: 44, maxHeartRate: 172 },
+            stress: { averageStressLevel: 24, maxStressLevel: 78 },
+            bodyBattery: { chargedValue: 68, drainedValue: 56 },
+          },
+        ],
+      },
+    };
+  }
+
+  public async getWellnessActivitiesRange(
+    fromDate: string,
+    _untilDate: string,
+  ): Promise<ApiResult<GarminWellnessActivitySummary[]>> {
+    return {
+      data: [
+        {
+          activityUuid: "mock-wellness-uuid-1",
+          calendarDate: fromDate,
+          activityName: "Morning Walk",
+          wellnessActivityType: "HEALTH_MONITORING",
+          durationInMilliseconds: 1800000,
+        },
       ],
     };
   }

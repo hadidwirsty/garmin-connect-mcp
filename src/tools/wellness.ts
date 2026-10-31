@@ -344,4 +344,42 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
       return successResult(res.data);
     },
   );
+
+  // 15. Tool Steps Range (Gap A)
+  server.registerTool(
+    "garmin_get_steps_range",
+    {
+      title: "Get Daily Steps Range",
+      description:
+        "Ambil riwayat data langkah kaki harian: total langkah (steps), total jarak tempuh (totalDistance dalam satuan meter), dan target langkah harian (stepGoal dalam satuan steps) untuk rentang tanggal tertentu (format YYYY-MM-DD). Batas resmi Garmin OpenAPI adalah 28 hari per request; rentang tanggal yang lebih panjang akan dipecah dan digabungkan secara otomatis.",
+      inputSchema: {
+        startDate: z.string().describe("Tanggal mulai pencarian (format YYYY-MM-DD)."),
+        endDate: z.string().describe("Tanggal akhir pencarian (format YYYY-MM-DD)."),
+      },
+    },
+    async ({ startDate, endDate }) => {
+      const res = await client.getStepsRange(startDate, endDate);
+      if (isApiError(res)) return errorResult(res.message);
+      return successResult(res.data);
+    },
+  );
+
+  // 16. Tool Hydration Range (Gap D)
+  server.registerTool(
+    "garmin_get_hydration_range",
+    {
+      title: "Get Daily Hydration Range",
+      description:
+        "Ambil riwayat konsumsi cairan dan hidrasi harian: asupan air (valueInML), target hidrasi (goalInML), cairan hilang lewat keringat (sweatLossInML), dan asupan saat aktivitas (activityIntakeInML) dalam satuan mililiter (mL) untuk rentang tanggal tertentu (format YYYY-MM-DD). Batas resmi Garmin OpenAPI adalah 31 hari per request; rentang tanggal yang lebih panjang akan dipecah dan digabungkan secara otomatis.",
+      inputSchema: {
+        startDate: z.string().describe("Tanggal mulai pencarian (format YYYY-MM-DD)."),
+        endDate: z.string().describe("Tanggal akhir pencarian (format YYYY-MM-DD)."),
+      },
+    },
+    async ({ startDate, endDate }) => {
+      const res = await client.getHydrationRange(startDate, endDate);
+      if (isApiError(res)) return errorResult(res.message);
+      return successResult(res.data);
+    },
+  );
 }

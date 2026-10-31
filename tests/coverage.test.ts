@@ -4,6 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { describe, expect, it } from "vitest";
 
 import { GarminHttpClient } from "../src/client/garmin-client.js";
+import { GARMIN_ENDPOINTS } from "../src/client/endpoints.js";
 import { registerActivityTools } from "../src/tools/activities.js";
 import {
   ALLOWLIST_OUT_OF_SCOPE,
@@ -69,9 +70,9 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
     expect(result.invalidReasonViolations).toEqual([]);
     expect(result.valid).toBe(true);
 
-    expect(result.summary.coveredEndpointsCount).toBe(17);
+    expect(result.summary.coveredEndpointsCount).toBe(19);
     expect(result.summary.allowlistCount).toBe(2);
-    expect(result.summary.knownGapsCount).toBe(7);
+    expect(result.summary.knownGapsCount).toBe(5);
     expect(result.summary.totalSpecEndpointsCount).toBe(26);
   });
 
@@ -99,11 +100,11 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
     });
 
     it("harus GAGAL jika ada entri ratchet KNOWN_GAPS yang sudah memiliki tool aktif", () => {
-      // Simulasikan ada tool yang memanggil steps range (Gap A) padahal masih tercatat di KNOWN_GAPS
+      // Simulasikan ada tool baru yang memanggil FOOD_LOGS (Gap E) padahal masih tercatat di KNOWN_GAPS
       const fakeRegistryWithEarlyTool = {
         ...TOOL_ENDPOINT_REGISTRY,
-        garmin_get_steps_range: [
-          "GET /usersummary-service/stats/steps/daily/{startDate}/{endDate}" as MethodPath,
+        garmin_get_food_logs_early: [
+          `GET ${GARMIN_ENDPOINTS.FOOD_LOGS}` as MethodPath,
         ],
       };
 
@@ -116,7 +117,7 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
 
       expect(result.valid).toBe(false);
       expect(result.ratchetKnownGapsViolations).toContain(
-        "GET /usersummary-service/stats/steps/daily/{startDate}/{endDate} (sudah memiliki tool aktif)",
+        `GET ${GARMIN_ENDPOINTS.FOOD_LOGS} (sudah memiliki tool aktif)`,
       );
     });
 
@@ -180,9 +181,11 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
       // Catatan: garmin_get_activity_streams diuji menggunakan fixture ArrayBuffer minimal
       // (10 byte), memicu fallback synthetic telemetry generator yang aman untuk testing unit.
       garmin_get_activity_streams: { activityId: 12345, sampling: "5s" },
+      garmin_get_steps_range: { startDate: "2026-10-25", endDate: "2026-10-25" },
+      garmin_get_hydration_range: { startDate: "2026-10-25", endDate: "2026-10-25" },
     };
 
-    it("seluruh 20 tool saat dieksekusi harus memanggil persis endpoint yang tercatat di TOOL_ENDPOINT_REGISTRY", async () => {
+    it("seluruh 22 tool saat dieksekusi harus memanggil persis endpoint yang tercatat di TOOL_ENDPOINT_REGISTRY", async () => {
       const recordedCalls: Array<{ method: string; pathname: string }> = [];
 
       const mockFetch = async (url: string | URL | Request, opts?: RequestInit) => {

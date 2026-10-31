@@ -78,6 +78,12 @@ export const TOOL_ENDPOINT_REGISTRY: Record<string, MethodPath[]> = {
 
   // 20. Tool Rekor Pribadi / Upaya Terbaik (memanggil search activities)
   garmin_get_personal_records: [`GET ${GARMIN_ENDPOINTS.ACTIVITIES_SEARCH}`],
+
+  // 21. Tool Steps Range (Gap A)
+  garmin_get_steps_range: [`GET ${GARMIN_ENDPOINTS.STEPS_RANGE}`],
+
+  // 22. Tool Hydration Range (Gap D)
+  garmin_get_hydration_range: [`GET ${GARMIN_ENDPOINTS.HYDRATION_RANGE}`],
 };
 
 /**
@@ -100,12 +106,6 @@ export interface KnownGapEntry {
  * Daftar endpoint yang belum dibuatkan tool (Known Gaps) beserta alasan tertulis.
  */
 export const KNOWN_GAPS = {
-  [`GET ${GARMIN_ENDPOINTS.STEPS_RANGE}`]: {
-    gapId: "A",
-    phase: "Phase 2",
-    reason:
-      "Rentang data langkah kaki harian (steps) belum memiliki dedicated tool; dijadwalkan untuk diimplementasikan pada Fase 2.",
-  },
   [`GET ${GARMIN_ENDPOINTS.DAILY_SUMMARIES_V2}`]: {
     gapId: "B",
     phase: "Phase 2",
@@ -117,12 +117,6 @@ export const KNOWN_GAPS = {
     phase: "Phase 2",
     reason:
       "Aktivitas wellness non-sport (walking, breathwork, dsb.) rentang tanggal belum diimplementasikan; dijadwalkan untuk Fase 2.",
-  },
-  [`GET ${GARMIN_ENDPOINTS.HYDRATION_RANGE}`]: {
-    gapId: "D",
-    phase: "Phase 2",
-    reason:
-      "Data hidrasi harian (hydration) rentang hingga 31 hari belum diimplementasikan; dijadwalkan untuk Fase 2.",
   },
   [`GET ${GARMIN_ENDPOINTS.FOOD_LOGS}`]: {
     gapId: "E",

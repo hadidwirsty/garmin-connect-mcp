@@ -276,3 +276,79 @@ export interface GarminWorkoutSummary {
   sportType?: string;
   [key: string]: unknown;
 }
+
+export interface GarminStepsDailyStat {
+  calendarDate: string;
+  totalSteps?: number;
+  totalDistance?: number;
+  stepGoal?: number;
+  [key: string]: unknown;
+}
+
+export interface GarminDailyHydration {
+  userId?: number;
+  calendarDate: string;
+  valueInML?: number;
+  goalInML?: number;
+  sweatLossInML?: number;
+  activityIntakeInML?: number;
+  lastEntryTimestampLocal?: string;
+  [key: string]: unknown;
+}
+
+export interface GarminUserDailySummaryV2 {
+  uuid?: string;
+  userProfilePk?: number;
+  calendarDate: string;
+  source?: string;
+  includesWellnessData?: boolean;
+  includesActivityData?: boolean;
+  movement?: {
+    totalSteps?: number;
+    stepGoal?: number;
+    totalDistanceMeters?: number;
+    [key: string]: unknown;
+  };
+  calories?: {
+    totalKilocalories?: number;
+    activeKilocalories?: number;
+    bmrKilocalories?: number;
+    [key: string]: unknown;
+  };
+  heartRate?: {
+    restingHeartRate?: number;
+    minHeartRate?: number;
+    maxHeartRate?: number;
+    [key: string]: unknown;
+  };
+  stress?: {
+    averageStressLevel?: number;
+    maxStressLevel?: number;
+    [key: string]: unknown;
+  };
+  bodyBattery?: {
+    chargedValue?: number;
+    drainedValue?: number;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
+export interface GarminDailySummariesV2Response {
+  data?: GarminUserDailySummaryV2[];
+  [key: string]: unknown;
+}
+
+export interface GarminWellnessActivitySummary {
+  userProfilePk?: number;
+  activityUuid?: string;
+  calendarDate?: string;
+  activityName?: string;
+  wellnessActivityType?: string;
+  startTimestampGMT?: string;
+  endTimestampGMT?: string;
+  startTimestampLocal?: string;
+  endTimestampLocal?: string;
+  durationInMilliseconds?: number;
+  [key: string]: unknown;
+}

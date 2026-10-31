@@ -9,10 +9,14 @@ import { MockGarminClient } from "./mock-client.js";
 import {
   fetchChunkedRange,
   mergeBodyBatteryReports,
+  mergeDailyHydration,
+  mergeDailySummariesV2,
   mergeHrvRangeData,
   mergeSleepSummaries,
+  mergeStepsDailyStats,
   mergeStressRange,
   mergeWeightRangeData,
+  mergeWellnessActivitiesRange,
 } from "./range.js";
 import { config } from "../config.js";
 
@@ -20,7 +24,9 @@ import type {
   GarminActivitySummary,
   GarminBodyBatteryReports,
   GarminDailyHeartRate,
+  GarminDailyHydration,
   GarminDailySleep,
+  GarminDailySummariesV2Response,
   GarminDailySummary,
   GarminFitnessAge,
   GarminHeartRateZone,
@@ -28,9 +34,11 @@ import type {
   GarminHrvRangeData,
   GarminSleepSummaryItem,
   GarminSpo2Data,
+  GarminStepsDailyStat,
   GarminStressRangeItem,
   GarminUserProfileSettings,
   GarminWeightRangeData,
+  GarminWellnessActivitySummary,
   GarminWorkoutSummary,
 } from "../types/garmin-api.js";
 import type { ApiResult } from "../types/mcp.js";
@@ -314,6 +322,75 @@ export class GarminHttpClient {
     return this.request<GarminWorkoutSummary[]>(
       buildEndpoint(GARMIN_ENDPOINTS.ACTIVITY_WORKOUTS, { activityId }),
     );
+  }
+
+  public async getStepsRange(
+    startDate: string,
+    endDate: string,
+  ): Promise<ApiResult<GarminStepsDailyStat[]>> {
+    if (this.isSandbox) return this.mockClient.getStepsRange(startDate, endDate);
+    return fetchChunkedRange<GarminStepsDailyStat[]>({
+      endpoint: GARMIN_ENDPOINTS.STEPS_RANGE,
+      startDate,
+      endDate,
+      fetchFn: (s, e) =>
+        this.request<GarminStepsDailyStat[]>(
+          buildEndpoint(GARMIN_ENDPOINTS.STEPS_RANGE, { startDate: s, endDate: e }),
+        ),
+      mergeFn: mergeStepsDailyStats,
+    });
+  }
+
+  public async getHydrationRange(
+    startDate: string,
+    endDate: string,
+  ): Promise<ApiResult<GarminDailyHydration[]>> {
+    if (this.isSandbox) return this.mockClient.getHydrationRange(startDate, endDate);
+    return fetchChunkedRange<GarminDailyHydration[]>({
+      endpoint: GARMIN_ENDPOINTS.HYDRATION_RANGE,
+      startDate,
+      endDate,
+      fetchFn: (s, e) =>
+        this.request<GarminDailyHydration[]>(
+          buildEndpoint(GARMIN_ENDPOINTS.HYDRATION_RANGE, { startDate: s, endDate: e }),
+        ),
+      mergeFn: mergeDailyHydration,
+    });
+  }
+
+  public async getDailySummariesV2(
+    startDate: string,
+    endDate: string,
+  ): Promise<ApiResult<GarminDailySummariesV2Response>> {
+    if (this.isSandbox) return this.mockClient.getDailySummariesV2(startDate, endDate);
+    return fetchChunkedRange<GarminDailySummariesV2Response>({
+      endpoint: GARMIN_ENDPOINTS.DAILY_SUMMARIES_V2,
+      startDate,
+      endDate,
+      fetchFn: (s, e) =>
+        this.request<GarminDailySummariesV2Response>(GARMIN_ENDPOINTS.DAILY_SUMMARIES_V2, {
+          params: { startDate: s, endDate: e },
+        }),
+      mergeFn: mergeDailySummariesV2,
+    });
+  }
+
+  public async getWellnessActivitiesRange(
+    fromDate: string,
+    untilDate: string,
+  ): Promise<ApiResult<GarminWellnessActivitySummary[]>> {
+    if (this.isSandbox) return this.mockClient.getWellnessActivitiesRange(fromDate, untilDate);
+    return fetchChunkedRange<GarminWellnessActivitySummary[]>({
+      endpoint: GARMIN_ENDPOINTS.WELLNESS_ACTIVITIES_RANGE,
+      startDate: fromDate,
+      endDate: untilDate,
+      adaptive: true,
+      fetchFn: (s, e) =>
+        this.request<GarminWellnessActivitySummary[]>(
+          buildEndpoint(GARMIN_ENDPOINTS.WELLNESS_ACTIVITIES_RANGE, { fromDate: s, untilDate: e }),
+        ),
+      mergeFn: mergeWellnessActivitiesRange,
+    });
   }
 }
 

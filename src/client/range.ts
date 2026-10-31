@@ -8,10 +8,15 @@ import { isApiError } from "../types/mcp.js";
 
 import type {
   GarminBodyBatteryReports,
+  GarminDailyHydration,
+  GarminDailySummariesV2Response,
   GarminHrvRangeData,
   GarminSleepSummaryItem,
+  GarminStepsDailyStat,
   GarminStressRangeItem,
+  GarminUserDailySummaryV2,
   GarminWeightRangeData,
+  GarminWellnessActivitySummary,
 } from "../types/garmin-api.js";
 import type { ApiResult } from "../types/mcp.js";
 
@@ -219,6 +224,91 @@ export function mergeStressRange(
   }
 
   return merged.sort((a, b) => a.calendarDate.localeCompare(b.calendarDate));
+}
+
+export function mergeStepsDailyStats(
+  chunks: GarminStepsDailyStat[][],
+): GarminStepsDailyStat[] {
+  const seenDates = new Set<string>();
+  const merged: GarminStepsDailyStat[] = [];
+
+  for (const chunk of chunks) {
+    if (!Array.isArray(chunk)) continue;
+    for (const item of chunk) {
+      if (item && item.calendarDate && !seenDates.has(item.calendarDate)) {
+        seenDates.add(item.calendarDate);
+        merged.push(item);
+      }
+    }
+  }
+
+  return merged.sort((a, b) => a.calendarDate.localeCompare(b.calendarDate));
+}
+
+export function mergeDailyHydration(
+  chunks: GarminDailyHydration[][],
+): GarminDailyHydration[] {
+  const seenDates = new Set<string>();
+  const merged: GarminDailyHydration[] = [];
+
+  for (const chunk of chunks) {
+    if (!Array.isArray(chunk)) continue;
+    for (const item of chunk) {
+      if (item && item.calendarDate && !seenDates.has(item.calendarDate)) {
+        seenDates.add(item.calendarDate);
+        merged.push(item);
+      }
+    }
+  }
+
+  return merged.sort((a, b) => a.calendarDate.localeCompare(b.calendarDate));
+}
+
+export function mergeDailySummariesV2(
+  chunks: GarminDailySummariesV2Response[],
+): GarminDailySummariesV2Response {
+  const seenDates = new Set<string>();
+  const mergedData: GarminUserDailySummaryV2[] = [];
+
+  for (const chunk of chunks) {
+    if (!chunk || !Array.isArray(chunk.data)) continue;
+    for (const item of chunk.data) {
+      if (item && item.calendarDate && !seenDates.has(item.calendarDate)) {
+        seenDates.add(item.calendarDate);
+        mergedData.push(item);
+      }
+    }
+  }
+
+  mergedData.sort((a, b) => a.calendarDate.localeCompare(b.calendarDate));
+
+  return {
+    data: mergedData,
+  };
+}
+
+export function mergeWellnessActivitiesRange(
+  chunks: GarminWellnessActivitySummary[][],
+): GarminWellnessActivitySummary[] {
+  const seenUuids = new Set<string>();
+  const merged: GarminWellnessActivitySummary[] = [];
+
+  for (const chunk of chunks) {
+    if (!Array.isArray(chunk)) continue;
+    for (const item of chunk) {
+      const key = item?.activityUuid ?? `${item?.calendarDate}-${item?.startTimestampGMT}`;
+      if (!seenUuids.has(key)) {
+        seenUuids.add(key);
+        merged.push(item);
+      }
+    }
+  }
+
+  return merged.sort((a, b) => {
+    const timeA = a.startTimestampGMT ?? a.calendarDate ?? "";
+    const timeB = b.startTimestampGMT ?? b.calendarDate ?? "";
+    return timeA.localeCompare(timeB);
+  });
 }
 
 export function mergeHrvRangeData(

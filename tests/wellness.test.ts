@@ -35,4 +35,56 @@ describe("Wellness Tools (TDD)", () => {
     expect(data.hrv.nightlyAverage).toBe(68);
     expect(data.steps).toBe(11450);
   });
+
+  it("harus mendaftarkan dan mengeksekusi garmin_get_steps_range", async () => {
+    const server = new McpServer({ name: "test-garmin-mcp", version: "0.1.0" });
+    const mockClient = new MockGarminClient() as unknown as GarminHttpClient;
+    registerWellnessTools(server, mockClient);
+
+    const registeredTools = (
+      server as unknown as {
+        _registeredTools: Record<
+          string,
+          { handler: (args: unknown) => Promise<{ content: Array<{ text: string }> }> }
+        >;
+      }
+    )._registeredTools;
+
+    expect(registeredTools["garmin_get_steps_range"]).toBeDefined();
+    const result = await registeredTools["garmin_get_steps_range"].handler({
+      startDate: "2026-10-01",
+      endDate: "2026-10-05",
+    });
+
+    const parsed = JSON.parse(result.content[0].text);
+    expect(Array.isArray(parsed)).toBe(true);
+    expect(parsed[0].totalSteps).toBe(11450);
+    expect(parsed[0].totalDistance).toBe(9240);
+  });
+
+  it("harus mendaftarkan dan mengeksekusi garmin_get_hydration_range", async () => {
+    const server = new McpServer({ name: "test-garmin-mcp", version: "0.1.0" });
+    const mockClient = new MockGarminClient() as unknown as GarminHttpClient;
+    registerWellnessTools(server, mockClient);
+
+    const registeredTools = (
+      server as unknown as {
+        _registeredTools: Record<
+          string,
+          { handler: (args: unknown) => Promise<{ content: Array<{ text: string }> }> }
+        >;
+      }
+    )._registeredTools;
+
+    expect(registeredTools["garmin_get_hydration_range"]).toBeDefined();
+    const result = await registeredTools["garmin_get_hydration_range"].handler({
+      startDate: "2026-10-01",
+      endDate: "2026-10-05",
+    });
+
+    const parsed = JSON.parse(result.content[0].text);
+    expect(Array.isArray(parsed)).toBe(true);
+    expect(parsed[0].valueInML).toBe(2500);
+    expect(parsed[0].goalInML).toBe(2400);
+  });
 });
