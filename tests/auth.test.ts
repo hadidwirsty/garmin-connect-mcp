@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { GarminAuthManager, maskSecret } from "../src/client/auth.js";
@@ -25,8 +28,15 @@ describe("GarminAuthManager (TDD)", () => {
   });
 
   it("harus menolak request jika API Key kosong", async () => {
-    const auth = new GarminAuthManager({ apiKey: "" });
+    const auth = new GarminAuthManager({ apiKey: "", storage: new MemoryStorage() });
     await expect(auth.getAccessToken()).rejects.toThrow("GARMIN_PERSONAL_API_KEY belum diset");
+  });
+
+  it("harus mendukung injeksi custom cacheFilePath tanpa menyentuh cache default", () => {
+    const tempPath = path.join(os.tmpdir(), `test-cache-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
+    const auth = new GarminAuthManager({ cacheFilePath: tempPath });
+    auth.invalidateToken();
+    expect(fs.existsSync(tempPath)).toBe(false);
   });
 
   it("harus melakukan fetch token exchange baru jika cache kosong", async () => {

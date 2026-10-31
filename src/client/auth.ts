@@ -64,6 +64,7 @@ export interface GarminAuthOptions {
   tokenEndpoint?: string;
   fetchFn?: typeof fetch;
   storage?: ICacheStorage;
+  cacheFilePath?: string;
 }
 
 export function maskSecret(secret: string): string {
@@ -84,7 +85,9 @@ export class GarminAuthManager {
     this.apiKey = options.apiKey ?? config.apiKey;
     this.tokenEndpoint = options.tokenEndpoint ?? config.tokenEndpoint;
     this.fetchFn = options.fetchFn ?? globalThis.fetch;
-    this.storage = options.storage ?? new FileCacheStorage(config.cacheFilePath);
+    this.storage =
+      options.storage ??
+      new FileCacheStorage(options.cacheFilePath ?? config.cacheFilePath);
   }
 
   private loadFromStorage(): CachedTokenData | null {

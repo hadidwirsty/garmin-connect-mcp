@@ -89,7 +89,11 @@ garmin-mcp/
 | `GARMIN_TOKEN_ENDPOINT` | No | `${baseUrl}/personalapitoken-service/personal-api/personal-api-key/token` | OAuth2/API-key token exchange endpoint. |
 | `GARMIN_TOKEN_CACHE_FILE` | No | `.garmin-token-cache.json` | Local file path for caching the 24-hour Bearer token. |
 
-> **Security Mandate**: Never log or print the raw value of `GARMIN_PERSONAL_API_KEY` or cached Bearer tokens. Always use `maskSecret()` when logging.
+> **Security Mandate & Strict Boundaries**:
+> - Jangan pernah membuka, membaca langsung ke output, mencetak, atau menyalin isi file `.env` maupun `.garmin-token-cache.json` ke dalam respon percakapan, log terminal, git commit, atau laporan artefak.
+> - Untuk mengeksekusi script/perintah yang memerlukan API key atau konfigurasi riil, selalu gunakan mekanisme process bawaan (misal `node --env-file=.env` atau pnpm runner) tanpa menampilkan atau mengekstrak isinya ke terminal.
+> - Cek keberadaan file sensitif/cache cukup dengan perintah non-intrusif seperti `test -f` atau `ls`.
+> - Raw token atau API key tidak boleh dicetak atau dilog. Gunakan fungsi `maskSecret()` di seluruh layer penanganan error dan diagnostik.
 
 ---
 
@@ -105,8 +109,11 @@ pnpm run build
 # Watch mode during development
 pnpm run dev
 
-# Run Vitest test suite
+# Run Vitest test suite (unit tests with isolated temp cache & dummy key)
 pnpm test
+
+# Run live integration test suite against real Garmin Connect API (requires real key in .env)
+pnpm test:live
 
 # Launch MCP server directly (Stdio transport)
 pnpm run start

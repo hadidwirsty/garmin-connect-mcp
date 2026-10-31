@@ -44,7 +44,10 @@ export function loadGarminConfig(): GarminConfig {
   const tokenEndpoint =
     process.env.GARMIN_TOKEN_ENDPOINT ??
     `${baseUrl}/personalapitoken-service/personal-api/personal-api-key/token`;
-  const cacheFilePath = process.env.GARMIN_TOKEN_CACHE_FILE ?? ".garmin-token-cache.json";
+  const cacheFilePath =
+    process.env.GARMIN_TOKEN_CACHE_PATH ??
+    process.env.GARMIN_TOKEN_CACHE_FILE ??
+    ".garmin-token-cache.json";
 
   return {
     apiKey,

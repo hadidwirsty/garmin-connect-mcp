@@ -41,6 +41,7 @@ export interface GarminClientOptions {
   authManager?: GarminAuthManager;
   fetchFn?: typeof fetch;
   isSandbox?: boolean;
+  cacheFilePath?: string;
 }
 
 export class GarminHttpClient {
@@ -52,7 +53,9 @@ export class GarminHttpClient {
 
   constructor(options: GarminClientOptions = {}) {
     this.baseUrl = options.baseUrl ?? config.baseUrl;
-    this.authManager = options.authManager ?? new GarminAuthManager();
+    this.authManager =
+      options.authManager ??
+      new GarminAuthManager({ cacheFilePath: options.cacheFilePath });
     this.fetchFn = options.fetchFn ?? globalThis.fetch;
     this.isSandbox = options.isSandbox ?? config.isSandbox;
     this.mockClient = new MockGarminClient();

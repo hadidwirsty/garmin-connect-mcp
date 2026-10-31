@@ -1,14 +1,23 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import { GarminHttpClient } from "../src/client/garmin-client.js";
+import { config } from "../src/config.js";
 import { findPersonalRecords } from "../src/fit/analytics.js";
 import { FitTelemetryParser } from "../src/fit/parser.js";
 
 describe("Live Running Science Integration", () => {
-  const hasKey = !!process.env.GARMIN_PERSONAL_API_KEY && process.env.GARMIN_SANDBOX !== "true";
+  beforeAll(() => {
+    const apiKey = config.apiKey || process.env.GARMIN_PERSONAL_API_KEY;
+    if (!apiKey || apiKey === "test_dummy_garmin_api_key" || apiKey.trim() === "") {
+      throw new Error(
+        "GARMIN_PERSONAL_API_KEY tidak ditemukan atau masih bernilai dummy/placeholder. " +
+        "Pastikan API key asli Garmin Connect telah diset di environment (.env) sebelum menjalankan tes live."
+      );
+    }
+  });
 
-  it.runIf(hasKey)("harus mengekstrak Sub-Integer VO2 Max dari aktivitas lari riil Garmin terbaru", async () => {
-    const client = new GarminHttpClient();
+  it("harus mengekstrak Sub-Integer VO2 Max dari aktivitas lari riil Garmin terbaru", async () => {
+    const client = new GarminHttpClient({ isSandbox: false });
     const actList = await client.searchActivities({ activityType: "running", limit: 1 });
     expect("error" in actList && actList.error).toBeFalsy();
 
@@ -28,8 +37,8 @@ describe("Live Running Science Integration", () => {
     }
   }, 20000);
 
-  it.runIf(hasKey)("harus mengekstrak Personal Records dari riwayat lari riil Garmin", async () => {
-    const client = new GarminHttpClient();
+  it("harus mengekstrak Personal Records dari riwayat lari riil Garmin", async () => {
+    const client = new GarminHttpClient({ isSandbox: false });
     const res = await client.searchActivities({ activityType: "running", limit: 30 });
 
     expect("error" in res && res.error).toBeFalsy();
