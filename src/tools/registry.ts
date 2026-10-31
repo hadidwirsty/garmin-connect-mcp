@@ -84,6 +84,12 @@ export const TOOL_ENDPOINT_REGISTRY: Record<string, MethodPath[]> = {
 
   // 22. Tool Hydration Range (Gap D)
   garmin_get_hydration_range: [`GET ${GARMIN_ENDPOINTS.HYDRATION_RANGE}`],
+
+  // 23. Tool Daily Summaries Range V2 (Gap B)
+  garmin_get_daily_summaries_range: [`GET ${GARMIN_ENDPOINTS.DAILY_SUMMARIES_V2}`],
+
+  // 24. Tool Wellness Activities Range (Gap C)
+  garmin_get_wellness_activities_range: [`GET ${GARMIN_ENDPOINTS.WELLNESS_ACTIVITIES_RANGE}`],
 };
 
 /**
@@ -106,18 +112,6 @@ export interface KnownGapEntry {
  * Daftar endpoint yang belum dibuatkan tool (Known Gaps) beserta alasan tertulis.
  */
 export const KNOWN_GAPS = {
-  [`GET ${GARMIN_ENDPOINTS.DAILY_SUMMARIES_V2}`]: {
-    gapId: "B",
-    phase: "Phase 2",
-    reason:
-      "Daily user summaries v2 rentang hingga 1 tahun belum diimplementasikan; dijadwalkan untuk diimplementasikan pada Fase 2.",
-  },
-  [`GET ${GARMIN_ENDPOINTS.WELLNESS_ACTIVITIES_RANGE}`]: {
-    gapId: "C",
-    phase: "Phase 2",
-    reason:
-      "Aktivitas wellness non-sport (walking, breathwork, dsb.) rentang tanggal belum diimplementasikan; dijadwalkan untuk Fase 2.",
-  },
   [`GET ${GARMIN_ENDPOINTS.FOOD_LOGS}`]: {
     gapId: "E",
     phase: "Deferred",

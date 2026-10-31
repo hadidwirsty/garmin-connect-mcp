@@ -87,4 +87,84 @@ describe("Wellness Tools (TDD)", () => {
     expect(parsed[0].valueInML).toBe(2500);
     expect(parsed[0].goalInML).toBe(2400);
   });
+
+  it("harus mendaftarkan dan mengeksekusi garmin_get_daily_summaries_range dalam mode compact & full", async () => {
+    const server = new McpServer({ name: "test-garmin-mcp", version: "0.1.0" });
+    const mockClient = new MockGarminClient() as unknown as GarminHttpClient;
+    registerWellnessTools(server, mockClient);
+
+    const registeredTools = (
+      server as unknown as {
+        _registeredTools: Record<
+          string,
+          {
+            handler: (args: unknown) => Promise<{
+              isError?: boolean;
+              content: Array<{ text: string }>;
+            }>;
+          }
+        >;
+      }
+    )._registeredTools;
+
+    expect(registeredTools["garmin_get_daily_summaries_range"]).toBeDefined();
+
+    // 1. Default mode compact
+    const resultCompact = await registeredTools["garmin_get_daily_summaries_range"].handler({
+      startDate: "2026-10-01",
+      endDate: "2026-10-05",
+    });
+    const parsedCompact = JSON.parse(resultCompact.content[0].text);
+    expect(Array.isArray(parsedCompact)).toBe(true);
+    expect(parsedCompact[0].calendarDate).toBe("2026-10-01");
+    expect(parsedCompact[0].movement.totalSteps).toBe(11450);
+    expect(parsedCompact[0].heartRate.restingHeartRate).toBe(48);
+
+    // 2. Mode full valid (<= 31 hari)
+    const resultFull = await registeredTools["garmin_get_daily_summaries_range"].handler({
+      startDate: "2026-10-01",
+      endDate: "2026-10-15",
+      mode: "full",
+    });
+    const parsedFull = JSON.parse(resultFull.content[0].text);
+    expect(Array.isArray(parsedFull)).toBe(true);
+    expect(parsedFull[0].calendarDate).toBe("2026-10-01");
+
+    // 3. Mode full ditolak bila > 31 hari
+    const resultFullRejected = await registeredTools["garmin_get_daily_summaries_range"].handler({
+      startDate: "2026-01-01",
+      endDate: "2026-02-15", // 46 hari > 31 hari
+      mode: "full",
+    });
+    expect(resultFullRejected.isError).toBe(true);
+    expect(resultFullRejected.content[0].text).toContain(
+      "Mode 'full' hanya diizinkan untuk rentang maksimal 31 hari",
+    );
+  });
+
+  it("harus mendaftarkan dan mengeksekusi garmin_get_wellness_activities_range", async () => {
+    const server = new McpServer({ name: "test-garmin-mcp", version: "0.1.0" });
+    const mockClient = new MockGarminClient() as unknown as GarminHttpClient;
+    registerWellnessTools(server, mockClient);
+
+    const registeredTools = (
+      server as unknown as {
+        _registeredTools: Record<
+          string,
+          { handler: (args: unknown) => Promise<{ content: Array<{ text: string }> }> }
+        >;
+      }
+    )._registeredTools;
+
+    expect(registeredTools["garmin_get_wellness_activities_range"]).toBeDefined();
+    const result = await registeredTools["garmin_get_wellness_activities_range"].handler({
+      fromDate: "2026-10-01",
+      untilDate: "2026-10-05",
+    });
+
+    const parsed = JSON.parse(result.content[0].text);
+    expect(Array.isArray(parsed)).toBe(true);
+    expect(parsed[0].activityUuid).toBe("mock-wellness-uuid-1");
+    expect(parsed[0].activityName).toBe("Morning Walk");
+  });
 });

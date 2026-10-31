@@ -69,4 +69,41 @@ describe("Live Running Science Integration", () => {
       expect(res32.data.length).toBeGreaterThan(0);
     }
   }, 30000);
+
+  it("harus berhasil memanggil getStepsRange pada rentang pendek tanpa error", async () => {
+    const client = new GarminHttpClient({ isSandbox: false });
+    const res = await client.getStepsRange("2026-10-25", "2026-10-27");
+    expect("error" in res && res.error).toBeFalsy();
+    if (!("error" in res)) {
+      expect(Array.isArray(res.data)).toBe(true);
+    }
+  }, 20000);
+
+  it("harus berhasil memanggil getHydrationRange pada rentang pendek tanpa error", async () => {
+    const client = new GarminHttpClient({ isSandbox: false });
+    const res = await client.getHydrationRange("2026-10-25", "2026-10-27");
+    expect("error" in res && res.error).toBeFalsy();
+    if (!("error" in res)) {
+      expect(Array.isArray(res.data)).toBe(true);
+    }
+  }, 20000);
+
+  it("harus berhasil memanggil getDailySummariesV2 pada rentang pendek tanpa error", async () => {
+    const client = new GarminHttpClient({ isSandbox: false });
+    const res = await client.getDailySummariesV2("2026-10-25", "2026-10-27");
+    expect("error" in res && res.error).toBeFalsy();
+    if (!("error" in res)) {
+      expect(res.data).toBeDefined();
+      expect(Array.isArray(res.data?.data)).toBe(true);
+    }
+  }, 20000);
+
+  it("harus berhasil memanggil getWellnessActivitiesRange pada rentang pendek tanpa error", async () => {
+    const client = new GarminHttpClient({ isSandbox: false });
+    const res = await client.getWellnessActivitiesRange("2026-10-25", "2026-10-27");
+    expect("error" in res && res.error).toBeFalsy();
+    if (!("error" in res)) {
+      expect(Array.isArray(res.data)).toBe(true);
+    }
+  }, 20000);
 });

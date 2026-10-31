@@ -51,6 +51,9 @@ export interface SearchActivitiesParams {
   startDate?: string;
   endDate?: string;
   sortOrder?: "asc" | "desc";
+  sortBy?: string;
+  search?: string;
+  excludeChildren?: boolean;
 }
 
 export interface GarminClientOptions {
@@ -81,7 +84,7 @@ export class GarminHttpClient {
   private async request<T>(
     endpoint: string,
     options: {
-      params?: Record<string, string | number | undefined>;
+      params?: Record<string, string | number | boolean | undefined>;
       responseType?: "json" | "arrayBuffer";
     } = {},
   ): Promise<ApiResult<T>> {
@@ -202,6 +205,9 @@ export class GarminHttpClient {
           startDate: params.startDate,
           endDate: params.endDate,
           sortOrder: params.sortOrder,
+          sortBy: params.sortBy,
+          search: params.search,
+          excludeChildren: params.excludeChildren,
         },
       },
     );

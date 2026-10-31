@@ -27,25 +27,29 @@ Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.co
 
 ---
 
-## 🛠️ Katalog 20 Tools MCP
+## 🛠️ Katalog 24 Tools MCP
 
 | Kategori | Nama Tool | Deskripsi & Parameter |
 | :--- | :--- | :--- |
 | **Kesiapan Komposit** | `garmin_get_daily_wellness_snapshot` | Snapshot kesiapan harian terpadu (`date`: YYYY-MM-DD). |
 | **Tidur (Sleep)** | `garmin_get_sleep_details` | Rincian tahapan tidur & skor Firstbeat (`date`: YYYY-MM-DD). |
-| | `garmin_get_sleep_summaries_range` | Tren tidur dalam rentang tanggal (`startDate`, `endDate`). |
-| **Energi & Stres** | `garmin_get_body_battery` | Fluktuasi energi & *intraday chunks* (`startDate`, `endDate`, `chunks`). |
-| | `garmin_get_stress_range` | Riwayat stres harian dalam rentang tanggal (`startDate`, `endDate`). |
+| | `garmin_get_sleep_summaries_range` | Tren tidur dalam rentang tanggal, batas OpenAPI 31 hari per request, otomatis dipecah (*chunked*) (`startDate`, `endDate`). |
+| **Energi & Stres** | `garmin_get_body_battery` | Fluktuasi energi & *intraday chunks*, batas OpenAPI 31 hari per request, otomatis dipecah (*chunked*) (`startDate`, `endDate`, `chunks`). |
+| | `garmin_get_stress_range` | Riwayat stres harian dalam rentang tanggal, batas OpenAPI 28 hari per request, otomatis dipecah (*chunked*) (`startDate`, `endDate`). |
 | **HRV & Jantung** | `garmin_get_hrv_data` | Status HRV semalam, rMSSD, dan garis dasar 7-hari (`date`: YYYY-MM-DD). |
-| | `garmin_get_hrv_range` | Riwayat status HRV multi-hari (`fromDate`, `toDate`). |
+| | `garmin_get_hrv_range` | Riwayat status HRV multi-hari secara adaptif (`fromDate`, `toDate`). |
 | | `garmin_get_daily_heart_rate_intraday` | Kurva detak jantung per-menit 24 jam (`date`: YYYY-MM-DD). |
 | | `garmin_get_heart_rate_zones` | Ambang batas zona detak jantung jam (Z1 s.d. Z5). |
-| **Kesehatan Dasar** | `garmin_get_daily_summary` | Langkah kaki, kalori, resting HR harian (`date`: YYYY-MM-DD). |
+| **Kesehatan & Hidrasi** | `garmin_get_daily_summary` | Langkah kaki, kalori, resting HR harian (`date`: YYYY-MM-DD). |
+| | `garmin_get_steps_range` | Riwayat langkah kaki dan jarak tempuh harian (meter), batas OpenAPI 28 hari per request, otomatis dipecah (*chunked*) (`startDate`, `endDate`). |
+| | `garmin_get_hydration_range` | Riwayat konsumsi cairan, target hidrasi, dan keringat (mL), batas OpenAPI 31 hari per request, otomatis dipecah (*chunked*) (`startDate`, `endDate`). |
+| | `garmin_get_daily_summaries_range` | Ringkasan metrik kesehatan harian pengguna (V2), batas OpenAPI 365 hari per request, otomatis dipecah (*chunked*), mode `compact` (default, hemat token) atau `full` (maks. 31 hari) (`startDate`, `endDate`, `mode`). |
 | | `garmin_get_fitness_age` | Usia biologis, komponen BMI, resting HR (`date`: YYYY-MM-DD). |
 | | `garmin_get_spo2_data` | Saturasi oksigen darah harian Pulse Ox (`date`: YYYY-MM-DD). |
-| | `garmin_get_weight_data` | Riwayat berat badan dan tren BMI (`startDate`, `endDate`). |
+| | `garmin_get_weight_data` | Riwayat berat badan dan tren BMI secara adaptif (`startDate`, `endDate`). |
 | | `garmin_get_user_profile` | Profil akun Garmin (nama tampilan, sistem pengukuran). |
-| **Aktivitas & Telemetri** | `garmin_search_activities` | Pencarian riwayat lari (`activityType`, `startDate`, `endDate`, `limit`, `start`). |
+| **Aktivitas & Telemetri** | `garmin_search_activities` | Pencarian riwayat aktivitas olahraga dengan filter tipe (`activityType`), subtipe (`activitySubType`), rentang tanggal (`startDate`, `endDate`), pengurutan (`sortOrder`, `sortBy`), kata kunci (`search`), dan paginasi (`limit`, `start`). |
+| | `garmin_get_wellness_activities_range` | Riwayat aktivitas kebugaran & relaksasi non-olahraga (jalan santai, breathwork, dsb.) secara adaptif (`fromDate`, `untilDate`). |
 | | `garmin_get_activity_details` | Rincian splits kilometer, pace rata-rata, elevasi, dan **Cardiac Drift (Aerobic Decoupling)** (`activityId`). |
 | | `garmin_get_activity_workouts` | Detail interval latihan terprogram dalam aktivitas (`activityId`). |
 | | `garmin_get_activity_streams` | **Unduh file FIT biner**, ekstrak telemetri per-detik dan **Sub-Integer VO2 Max** (`activityId`, `sampling`: `1s`\|`5s`\|`10s`\|`split`). |
@@ -89,12 +93,25 @@ GARMIN_SANDBOX=false
 
 ## 🧪 Pengujian (Vitest & TDD)
 
+### Tes Unit & Audit Cakupan Spesifikasi
 ```bash
 pnpm test
 ```
-Semua 28 unit tests lulus (100% pass rate) menguji:
-- Ekstraksi biner FIT & Sub-Integer VO2 Max (message 140)
-- Dekompresi ZIP in-memory & adaptive downsampling
-- Kalkulasi Cardiac Drift (Aerobic Decoupling) & Efficiency Factor (EF)
-- Komparasi head-to-head aktivitas lari & algoritma Best Efforts (PRs)
-- Siklus hidup pertukaran token 24 jam & error handling
+Menjalankan seluruh 63 unit test terisolasi (tanpa menyentuh kredensial asli):
+- Audit kesesuaian 100% endpoint OpenAPI 3.0.1 Garmin Connect (`auditCoverage`).
+- Verifikasi batas chunking eksak dari deskripsi OpenAPI (`RANGE_LIMITS`).
+- Mode adaptif pencarian rentang penuh & biseksi HTTP 400.
+- Ekstraksi biner FIT & Sub-Integer VO2 Max (message 140).
+- Dekompresi ZIP in-memory & adaptive downsampling.
+- Kalkulasi Cardiac Drift (Aerobic Decoupling) & Efficiency Factor (EF).
+- Komparasi head-to-head aktivitas lari & algoritma Best Efforts (PRs).
+
+### Tes Integrasi Live (Garmin Connect Asli)
+```bash
+pnpm test:live
+```
+Menjalankan pengujian langsung ke server resmi Garmin Connect menggunakan kredensial asli dari `.env`:
+- Ekstraksi VO2 Max presisi tinggi dari aktivitas lari terbaru.
+- Ekstraksi Best Efforts / Personal Records riil.
+- Verifikasi rentang 31 hari & 32 hari `getSleepSummariesRange`.
+- Verifikasi live untuk `getStepsRange`, `getHydrationRange`, `getDailySummariesV2`, dan `getWellnessActivitiesRange`.

@@ -26,13 +26,19 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Search Garmin Activities",
       description:
-        "Cari riwayat aktivitas Garmin Connect dengan filter tipe olahraga (contoh: 'running'), rentang tanggal, dan batas paginasi.",
+        "Cari riwayat aktivitas Garmin Connect dengan filter tipe olahraga (contoh: 'running'), subtipe aktivitas (contoh: 'trail_running'), rentang tanggal, arah pengurutan, kata kunci pencarian, dan batas paginasi.",
       inputSchema: {
         activityType: z
           .string()
           .optional()
           .default("running")
           .describe("Tipe aktivitas utama (contoh: 'running', 'cycling'). Default: 'running'."),
+        activitySubType: z
+          .string()
+          .optional()
+          .describe(
+            "Subtipe aktivitas anak (contoh: 'trail_running', 'track_running', 'road_cycling', 'open_water_swimming').",
+          ),
         startDate: z
           .string()
           .optional()
@@ -56,15 +62,49 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
           .optional()
           .default(0)
           .describe("Offset paginasi berbasis nol. Default: 0."),
+        sortOrder: z
+          .enum(["asc", "desc"])
+          .optional()
+          .default("desc")
+          .describe("Arah pengurutan: 'asc' untuk terlama atau 'desc' untuk terbaru. Default: 'desc'."),
+        sortBy: z
+          .string()
+          .optional()
+          .describe("Bidang pengurutan aktivitas (contoh: 'startLocal', 'distance', 'duration'). Default: 'startLocal'."),
+        search: z
+          .string()
+          .optional()
+          .describe("Pencarian teks bebas pada nama atau deskripsi aktivitas."),
+        excludeChildren: z
+          .boolean()
+          .optional()
+          .default(true)
+          .describe("Keluarkan aktivitas anak seperti leg individu dari aktivitas multisport. Default: true."),
       },
     },
-    async ({ activityType, startDate, endDate, limit, start }) => {
+    async ({
+      activityType,
+      activitySubType,
+      startDate,
+      endDate,
+      limit,
+      start,
+      sortOrder,
+      sortBy,
+      search,
+      excludeChildren,
+    }) => {
       const res = await client.searchActivities({
         activityType,
+        activitySubType,
         startDate,
         endDate,
         limit,
         start,
+        sortOrder,
+        sortBy,
+        search,
+        excludeChildren,
       });
 
       if (isApiError(res)) return errorResult(res.message);

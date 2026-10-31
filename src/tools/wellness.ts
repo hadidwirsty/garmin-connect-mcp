@@ -5,6 +5,7 @@
 import { z } from "zod";
 
 import { defaultGarminClient } from "../client/garmin-client.js";
+import { countInclusiveDays } from "../client/range.js";
 import { errorResult, isApiError, successResult } from "../types/mcp.js";
 
 import type { GarminHttpClient } from "../client/garmin-client.js";
@@ -378,6 +379,121 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
     },
     async ({ startDate, endDate }) => {
       const res = await client.getHydrationRange(startDate, endDate);
+      if (isApiError(res)) return errorResult(res.message);
+      return successResult(res.data);
+    },
+  );
+
+  // 17. Tool Daily Summaries Range V2 (Gap B)
+  server.registerTool(
+    "garmin_get_daily_summaries_range",
+    {
+      title: "Get Daily Summaries Range V2",
+      description:
+        "Ambil ringkasan metrik kesehatan harian pengguna (User Daily Summaries V2) untuk rentang tanggal tertentu (format YYYY-MM-DD). Batas resmi Garmin OpenAPI adalah 365 hari (1 tahun) per request; rentang tanggal yang lebih panjang akan dipecah dan digabungkan secara otomatis. Default mode 'compact' menyajikan field inti dari skema resmi OpenAPI UserDailySummaryV2DTO: calendarDate, uuid, movement (totalSteps, stepGoal, totalDistanceMeters), calories (totalKilocalories, activeKilocalories, restingKilocalories), heartRate (restingHeartRate, minHeartRate, maxHeartRate), stress (averageStressLevel, maxStressLevel, qualifier), dan bodyBattery (chargedValue, drainedValue, minValue, maxValue). Mode 'full' menyediakan seluruh payload data mentah namun dibatasi maksimal 31 hari per query.",
+      inputSchema: {
+        startDate: z.string().describe("Tanggal mulai pencarian (format YYYY-MM-DD)."),
+        endDate: z.string().describe("Tanggal akhir pencarian (format YYYY-MM-DD)."),
+        mode: z
+          .enum(["compact", "full"])
+          .optional()
+          .default("compact")
+          .describe(
+            "Mode respons: 'compact' (default, hemat token untuk rentang hingga 1 tahun) atau 'full' (data mentah lengkap, dibatasi maksimal 31 hari).",
+          ),
+      },
+    },
+    async ({ startDate, endDate, mode }) => {
+      const days = countInclusiveDays(startDate, endDate);
+      if (mode === "full" && days > 31) {
+        return errorResult(
+          "Mode 'full' hanya diizinkan untuk rentang maksimal 31 hari. Untuk rentang hingga 1 tahun, gunakan mode default 'compact'.",
+        );
+      }
+
+      const res = await client.getDailySummariesV2(startDate, endDate);
+      if (isApiError(res)) return errorResult(res.message);
+
+      const items = res.data?.data ?? [];
+
+      if (mode === "full") {
+        return successResult(items);
+      }
+
+      // Mode 'compact': Ekstraksi field inti yang namanya ADA di skema UserDailySummaryV2DTO
+      const compactItems = items.map((item) => {
+        const steps = item.movement?.steps as
+          | { value?: number; goal?: number; distanceInMeters?: number }
+          | undefined;
+        const calories = item.calories as
+          | { burnedTotal?: number; burnedActive?: number; burnedResting?: number }
+          | undefined;
+        const hr = item.heartRate as
+          | { restingValue?: number; minValue?: number; maxValue?: number }
+          | undefined;
+        const stress = item.stress as
+          | { avgLevel?: number; maxLevel?: number; qualifier?: string }
+          | undefined;
+        const bb = item.bodyBattery as
+          | { chargedValue?: number; drainedValue?: number; minValue?: number; maxValue?: number }
+          | undefined;
+
+        return {
+          calendarDate: item.calendarDate,
+          uuid: item.uuid,
+          movement: {
+            totalSteps: steps?.value ?? (item.movement?.totalSteps as number | undefined),
+            stepGoal: steps?.goal ?? (item.movement?.stepGoal as number | undefined),
+            totalDistanceMeters:
+              steps?.distanceInMeters ?? (item.movement?.totalDistanceMeters as number | undefined),
+          },
+          calories: {
+            totalKilocalories:
+              calories?.burnedTotal ?? (item.calories?.totalKilocalories as number | undefined),
+            activeKilocalories:
+              calories?.burnedActive ?? (item.calories?.activeKilocalories as number | undefined),
+            restingKilocalories:
+              calories?.burnedResting ?? (item.calories?.bmrKilocalories as number | undefined),
+          },
+          heartRate: {
+            restingHeartRate:
+              hr?.restingValue ?? (item.heartRate?.restingHeartRate as number | undefined),
+            minHeartRate: hr?.minValue ?? (item.heartRate?.minHeartRate as number | undefined),
+            maxHeartRate: hr?.maxValue ?? (item.heartRate?.maxHeartRate as number | undefined),
+          },
+          stress: {
+            averageStressLevel:
+              stress?.avgLevel ?? (item.stress?.averageStressLevel as number | undefined),
+            maxStressLevel: stress?.maxLevel ?? (item.stress?.maxStressLevel as number | undefined),
+            qualifier: stress?.qualifier,
+          },
+          bodyBattery: {
+            chargedValue: bb?.chargedValue ?? (item.bodyBattery?.chargedValue as number | undefined),
+            drainedValue: bb?.drainedValue ?? (item.bodyBattery?.drainedValue as number | undefined),
+            minValue: bb?.minValue,
+            maxValue: bb?.maxValue,
+          },
+        };
+      });
+
+      return successResult(compactItems);
+    },
+  );
+
+  // 18. Tool Wellness Activities Range (Gap C)
+  server.registerTool(
+    "garmin_get_wellness_activities_range",
+    {
+      title: "Get Wellness Activities Range",
+      description:
+        "Ambil riwayat ringkasan aktivitas kebugaran dan relaksasi harian (Wellness Activities seperti jalan santai, latihan pernapasan/breathwork, pilates, yoga, dsb.) dalam rentang tanggal inklusif dari fromDate hingga untilDate (format YYYY-MM-DD). Menggunakan strategi adaptif penuh tanpa pra-pemecahan, dan secara otomatis membelah dua rentang bila server merespons kode 400.",
+      inputSchema: {
+        fromDate: z.string().describe("Tanggal mulai pencarian inklusif (format YYYY-MM-DD)."),
+        untilDate: z.string().describe("Tanggal akhir pencarian inklusif (format YYYY-MM-DD)."),
+      },
+    },
+    async ({ fromDate, untilDate }) => {
+      const res = await client.getWellnessActivitiesRange(fromDate, untilDate);
       if (isApiError(res)) return errorResult(res.message);
       return successResult(res.data);
     },

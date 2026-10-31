@@ -70,9 +70,9 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
     expect(result.invalidReasonViolations).toEqual([]);
     expect(result.valid).toBe(true);
 
-    expect(result.summary.coveredEndpointsCount).toBe(19);
+    expect(result.summary.coveredEndpointsCount).toBe(21);
     expect(result.summary.allowlistCount).toBe(2);
-    expect(result.summary.knownGapsCount).toBe(5);
+    expect(result.summary.knownGapsCount).toBe(3);
     expect(result.summary.totalSpecEndpointsCount).toBe(26);
   });
 
@@ -183,9 +183,11 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
       garmin_get_activity_streams: { activityId: 12345, sampling: "5s" },
       garmin_get_steps_range: { startDate: "2026-10-25", endDate: "2026-10-25" },
       garmin_get_hydration_range: { startDate: "2026-10-25", endDate: "2026-10-25" },
+      garmin_get_daily_summaries_range: { startDate: "2026-10-25", endDate: "2026-10-25" },
+      garmin_get_wellness_activities_range: { fromDate: "2026-10-25", untilDate: "2026-10-25" },
     };
 
-    it("seluruh 22 tool saat dieksekusi harus memanggil persis endpoint yang tercatat di TOOL_ENDPOINT_REGISTRY", async () => {
+    it("seluruh 24 tool saat dieksekusi harus memanggil persis endpoint yang tercatat di TOOL_ENDPOINT_REGISTRY", async () => {
       const recordedCalls: Array<{ method: string; pathname: string }> = [];
 
       const mockFetch = async (url: string | URL | Request, opts?: RequestInit) => {
