@@ -54,7 +54,7 @@ Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.co
 | | `garmin_get_activity_workouts` | Detail interval latihan terprogram dalam aktivitas (`activityId`). |
 | | `garmin_get_activity_streams` | **Unduh file FIT biner**, ekstrak telemetri per-detik dan **Sub-Integer VO2 Max** (`activityId`, `sampling`: `1s`\|`5s`\|`10s`\|`split`). |
 | **Running Science** | `garmin_compare_activities` | **Komparasi Head-to-Head** 2 sesi lari (pace delta, HR delta, EF, elevation) (`activityIdA`, `activityIdB`). |
-| | `garmin_get_personal_records` | **Deteksi Rekor Pribadi (PRs)** untuk 1K, 5K, 10K, HM, FM, dan Longest Run (`limit`). |
+| | `garmin_get_personal_records` | **Deteksi Rekor Pribadi (PRs)** untuk 1K, 5K, 10K, HM, FM, dan Longest Run dengan paginasi riwayat otomatis (`maxActivities`, `limit`). |
 
 ---
 

@@ -365,32 +365,68 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Get Personal Records & Best Efforts",
       description:
-        "Pindai riwayat aktivitas lari Garmin dan ekstrak pencapaian terbaik (Personal Records / Best Efforts) untuk jarak 1K, 5K, 10K, Half Marathon, Marathon, dan Longest Run.",
+        "Pindai riwayat aktivitas lari Garmin dan ekstrak pencapaian terbaik (Personal Records / Best Efforts) untuk jarak 1K, 5K, 10K, Half Marathon, Marathon, dan Longest Run. Secara otomatis menelusuri paginasi API hingga seluruh riwayat lari selesai atau mencapai batas maksimum yang ditentukan (default: 1000 aktivitas).",
       inputSchema: {
+        maxActivities: z
+          .number()
+          .int()
+          .positive()
+          .max(2000)
+          .optional()
+          .default(1000)
+          .describe(
+            "Batas atas total aktivitas lari yang dipindai melalui penelusuran paginasi (1-2000). Default: 1000.",
+          ),
         limit: z
           .number()
           .int()
           .positive()
-          .max(100)
           .optional()
-          .default(50)
-          .describe("Jumlah aktivitas lari terbaru yang dianalisis untuk mencari rekor terbaik. Default: 50."),
+          .describe(
+            "(Opsional / kompatibilitas mundur) Batasan jumlah aktivitas lari yang dianalisis. Bila disertakan, nilainya membatasi jumlah aktivitas yang diambil.",
+          ),
       },
     },
-    async ({ limit = 50 }) => {
-      const res = await client.searchActivities({
-        activityType: "running",
-        limit,
-      });
+    async ({ maxActivities = 1000, limit }) => {
+      const maxToFetch = limit !== undefined ? Math.min(limit, maxActivities) : maxActivities;
+      const PAGE_SIZE = 99; // Batas default maksimal per page Garmin OpenAPI spec
+      let currentStart = 0;
+      const allActivities: ActivityRawInput[] = [];
+      let reachedEnd = false;
 
-      if (isApiError(res)) {
-        return errorResult(`Gagal mengambil daftar aktivitas untuk mencari rekor: ${res.message}`);
+      while (allActivities.length < maxToFetch) {
+        const fetchLimit = Math.min(PAGE_SIZE, maxToFetch - allActivities.length);
+        const res = await client.searchActivities({
+          activityType: "running",
+          start: currentStart,
+          limit: fetchLimit,
+        });
+
+        if (isApiError(res)) {
+          return errorResult(`Gagal mengambil daftar aktivitas untuk mencari rekor: ${res.message}`);
+        }
+
+        const batch = (Array.isArray(res.data) ? res.data : []) as unknown as ActivityRawInput[];
+        if (batch.length === 0) {
+          reachedEnd = true;
+          break;
+        }
+
+        allActivities.push(...batch);
+        currentStart += batch.length;
+
+        // Jika batch yang dikembalikan server lebih kecil dari yang diminta, berarti riwayat habis
+        if (batch.length < fetchLimit) {
+          reachedEnd = true;
+          break;
+        }
       }
 
-      const activities = (Array.isArray(res.data) ? res.data : []) as unknown as ActivityRawInput[];
-      const records = findPersonalRecords(activities);
+      const truncated = !reachedEnd && allActivities.length >= maxToFetch;
+      const records = findPersonalRecords(allActivities);
       return successResult({
-        totalActivitiesAnalyzed: activities.length,
+        totalActivitiesAnalyzed: allActivities.length,
+        truncated,
         records,
       });
     },

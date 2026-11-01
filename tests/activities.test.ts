@@ -199,4 +199,111 @@ describe("Activity Tools (TDD)", () => {
       expect(res.content[0].text).toContain("tipe induk");
     });
   });
+
+  describe("garmin_get_personal_records Pagination", () => {
+    it("harus menelusuri beberapa halaman (paginasi) hingga riwayat selesai dengan truncated: false", async () => {
+      const recordedCalls: Array<{ start?: number; limit?: number }> = [];
+
+      const fakeClient = {
+        searchActivities: async (p: { start?: number; limit?: number }) => {
+          recordedCalls.push({ start: p.start, limit: p.limit });
+          if (p.start === 0) {
+            // Halaman 1: 99 aktivitas
+            return {
+              data: Array.from({ length: 99 }, (_, i) => ({
+                activityId: 1000 + i,
+                activityName: `Run ${i}`,
+                distance: 5000,
+                duration: 1500,
+                startTimeLocal: "2026-05-01 07:00:00",
+              })),
+            };
+          }
+          if (p.start === 99) {
+            // Halaman 2: 30 aktivitas (halaman terakhir)
+            return {
+              data: Array.from({ length: 30 }, (_, i) => ({
+                activityId: 2000 + i,
+                activityName: `Run ${99 + i}`,
+                distance: 10000,
+                duration: 3100,
+                startTimeLocal: "2026-04-01 07:00:00",
+              })),
+            };
+          }
+          return { data: [] };
+        },
+      } as unknown as GarminHttpClient;
+
+      const server = new McpServer({ name: "test-garmin-mcp", version: "0.1.0" });
+      registerActivityTools(server, fakeClient);
+
+      const registeredTools = (
+        server as unknown as {
+          _registeredTools: Record<
+            string,
+            { handler: (args: unknown) => Promise<{ isError?: boolean; content: Array<{ text: string }> }> }
+          >;
+        }
+      )._registeredTools;
+
+      const res = await registeredTools["garmin_get_personal_records"].handler({
+        maxActivities: 500,
+      });
+
+      const data = JSON.parse(res.content[0].text);
+      expect(recordedCalls).toEqual([
+        { start: 0, limit: 99 },
+        { start: 99, limit: 99 },
+      ]);
+      expect(data.totalActivitiesAnalyzed).toBe(129);
+      expect(data.truncated).toBe(false);
+      expect(Array.isArray(data.records)).toBe(true);
+      expect(data.records.length).toBeGreaterThan(0);
+    });
+
+    it("harus berhenti dan menandai truncated: true bila mencapai batas maxActivities", async () => {
+      const recordedCalls: Array<{ start?: number; limit?: number }> = [];
+
+      const fakeClient = {
+        searchActivities: async (p: { start?: number; limit?: number }) => {
+          recordedCalls.push({ start: p.start, limit: p.limit });
+          const count = p.limit ?? 99;
+          return {
+            data: Array.from({ length: count }, (_, i) => ({
+              activityId: 3000 + (p.start ?? 0) + i,
+              activityName: `Run ${(p.start ?? 0) + i}`,
+              distance: 5000,
+              duration: 1500,
+              startTimeLocal: "2026-05-01 07:00:00",
+            })),
+          };
+        },
+      } as unknown as GarminHttpClient;
+
+      const server = new McpServer({ name: "test-garmin-mcp", version: "0.1.0" });
+      registerActivityTools(server, fakeClient);
+
+      const registeredTools = (
+        server as unknown as {
+          _registeredTools: Record<
+            string,
+            { handler: (args: unknown) => Promise<{ isError?: boolean; content: Array<{ text: string }> }> }
+          >;
+        }
+      )._registeredTools;
+
+      const res = await registeredTools["garmin_get_personal_records"].handler({
+        maxActivities: 150,
+      });
+
+      const data = JSON.parse(res.content[0].text);
+      expect(recordedCalls).toEqual([
+        { start: 0, limit: 99 },
+        { start: 99, limit: 51 },
+      ]);
+      expect(data.totalActivitiesAnalyzed).toBe(150);
+      expect(data.truncated).toBe(true);
+    });
+  });
 });
