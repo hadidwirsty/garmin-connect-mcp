@@ -43,12 +43,12 @@ Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.co
 | **Kesehatan & Hidrasi** | `garmin_get_daily_summary` | Langkah kaki, kalori, resting HR harian (`date`: YYYY-MM-DD). |
 | | `garmin_get_steps_range` | Riwayat langkah kaki dan jarak tempuh harian (meter), batas OpenAPI 28 hari per request, otomatis dipecah (*chunked*) (`startDate`, `endDate`). |
 | | `garmin_get_hydration_range` | Riwayat konsumsi cairan, target hidrasi, dan keringat (mL), batas OpenAPI 31 hari per request, otomatis dipecah (*chunked*) (`startDate`, `endDate`). |
-| | `garmin_get_daily_summaries_range` | Ringkasan metrik kesehatan harian pengguna (V2), batas OpenAPI 365 hari per request, otomatis dipecah (*chunked*), mode `compact` (default, hemat token) atau `full` (maks. 31 hari) (`startDate`, `endDate`, `mode`). |
+| | `garmin_get_daily_summaries_range` | Ringkasan metrik kesehatan harian pengguna (V2), batas OpenAPI 365 hari per request, otomatis dipecah (*chunked*), mode `compact` (default, tanpa field `uuid` agar hemat token) atau `full` (maks. 31 hari) (`startDate`, `endDate`, `mode`). |
 | | `garmin_get_fitness_age` | Usia biologis, komponen BMI, resting HR (`date`: YYYY-MM-DD). |
 | | `garmin_get_spo2_data` | Saturasi oksigen darah harian Pulse Ox (`date`: YYYY-MM-DD). |
 | | `garmin_get_weight_data` | Riwayat berat badan dan tren BMI secara adaptif (`startDate`, `endDate`). |
 | | `garmin_get_user_profile` | Profil akun Garmin (nama tampilan, sistem pengukuran). |
-| **Aktivitas & Telemetri** | `garmin_search_activities` | Pencarian riwayat aktivitas olahraga dengan filter tipe (`activityType`), subtipe (`activitySubType`), rentang tanggal (`startDate`, `endDate`), pengurutan (`sortOrder`, `sortBy`), kata kunci (`search`), dan paginasi (`limit`, `start`). |
+| **Aktivitas & Telemetri** | `garmin_search_activities` | Pencarian riwayat aktivitas olahraga dengan filter tipe induk (`activityType`), subtipe anak (`activitySubType`), klasifikasi acara (`eventType`), favorit (`favorite`), pengecualian subtipe (`excludedActivitySubType`), field wajib (`requiredField`), rentang jarak ramah LLM (`minDistanceKm`, `maxDistanceKm`), durasi (`minDurationMinutes`, `maxDurationMinutes`), elevasi (`minElevationGainM`, `maxElevationGainM`), rentang tanggal (`startDate`, `endDate`), pengurutan (`sortOrder`, `sortBy`), kata kunci (`search`), dan paginasi (`limit`, `start`). |
 | | `garmin_get_wellness_activities_range` | Riwayat aktivitas kebugaran & relaksasi non-olahraga (jalan santai, breathwork, dsb.) secara adaptif (`fromDate`, `untilDate`). |
 | | `garmin_get_activity_details` | Rincian splits kilometer, pace rata-rata, elevasi, dan **Cardiac Drift (Aerobic Decoupling)** (`activityId`). |
 | | `garmin_get_activity_workouts` | Detail interval latihan terprogram dalam aktivitas (`activityId`). |

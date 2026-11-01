@@ -26,18 +26,87 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Search Garmin Activities",
       description:
-        "Cari riwayat aktivitas Garmin Connect dengan filter tipe olahraga (contoh: 'running'), subtipe aktivitas (contoh: 'trail_running'), rentang tanggal, arah pengurutan, kata kunci pencarian, dan batas paginasi.",
+        "Cari riwayat aktivitas Garmin Connect dengan filter tipe olahraga induk (contoh: 'running'), subtipe anak (contoh: 'trail_running'), jenis acara (contoh: 'race', 'training'), status favorit, pengecualian subtipe, field wajib, rentang jarak (km), durasi (menit), elevasi (meter), rentang tanggal, arah pengurutan, kata kunci pencarian, dan batas paginasi. Perhatian: activityType harus tipe induk, bukan subtipe.",
       inputSchema: {
         activityType: z
           .string()
           .optional()
           .default("running")
-          .describe("Tipe aktivitas utama (contoh: 'running', 'cycling'). Default: 'running'."),
+          .describe(
+            "Tipe aktivitas utama/induk (contoh: 'running', 'cycling', 'swimming'). Wajib merupakan tipe induk, bukan subtipe. Default: 'running'.",
+          ),
         activitySubType: z
           .string()
           .optional()
           .describe(
-            "Subtipe aktivitas anak (contoh: 'trail_running', 'track_running', 'road_cycling', 'open_water_swimming').",
+            "Subtipe aktivitas anak (contoh: 'trail_running', 'track_running', 'road_cycling', 'open_water_swimming'). Boleh diisi tanpa activityType.",
+          ),
+        eventType: z
+          .enum([
+            "race",
+            "training",
+            "recreation",
+            "fitness",
+            "specialEvent",
+            "uncategorized",
+          ])
+          .optional()
+          .describe(
+            "Klasifikasi acara (contoh: 'race', 'training', 'recreation', 'fitness', 'specialEvent', 'uncategorized').",
+          ),
+        favorite: z
+          .union([z.literal(1), z.literal(0), z.literal(-1)])
+          .optional()
+          .describe(
+            "Filter status favorit: 1 untuk hanya aktivitas favorit, 0 untuk non-favorit, dan -1 tanpa filter favorit.",
+          ),
+        excludedActivitySubType: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "Daftar subtipe aktivitas yang ingin dikecualikan (contoh: ['treadmill_running']). Dikirim berulang dalam parameter query.",
+          ),
+        requiredField: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "Daftar field yang wajib ada/tidak bernilai null agar aktivitas disertakan (contoh: ['avgPower', 'avgHeartRate']). Dikirim berulang dalam parameter query.",
+          ),
+        minDistanceKm: z
+          .number()
+          .optional()
+          .describe(
+            "Jarak tempuh minimum dalam kilometer (km), contoh: 5 untuk minimal 5 km. Dikonversi otomatis ke meter bulat (Math.round).",
+          ),
+        maxDistanceKm: z
+          .number()
+          .optional()
+          .describe(
+            "Jarak tempuh maksimum dalam kilometer (km), contoh: 21.1 untuk maksimal Half Marathon. Dikonversi otomatis ke meter bulat (Math.round).",
+          ),
+        minDurationMinutes: z
+          .number()
+          .optional()
+          .describe(
+            "Durasi waktu bergerak minimum dalam satuan menit, contoh: 30 untuk minimal 30 menit. Dikonversi otomatis ke detik bulat (Math.round).",
+          ),
+        maxDurationMinutes: z
+          .number()
+          .optional()
+          .describe(
+            "Durasi waktu bergerak maksimum dalam satuan menit, contoh: 120 untuk maksimal 2 jam. Dikonversi otomatis ke detik bulat (Math.round).",
+          ),
+        minElevationGainM: z
+          .number()
+          .optional()
+          .describe(
+            "Total kenaikan elevasi (elevation gain) minimum dalam satuan meter (m), contoh: 100.",
+          ),
+        maxElevationGainM: z
+          .number()
+          .optional()
+          .describe(
+            "Total kenaikan elevasi (elevation gain) maksimum dalam satuan meter (m), contoh: 500.",
           ),
         startDate: z
           .string()
@@ -54,7 +123,7 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
           .max(100)
           .optional()
           .default(10)
-          .describe("Jumlah maksimum aktivitas yang dikembalikan. Default: 10."),
+          .describe("Jumlah maksimum aktivitas yang dikembalikan (1-100). Default: 10."),
         start: z
           .number()
           .int()
@@ -85,6 +154,16 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
     async ({
       activityType,
       activitySubType,
+      eventType,
+      favorite,
+      excludedActivitySubType,
+      requiredField,
+      minDistanceKm,
+      maxDistanceKm,
+      minDurationMinutes,
+      maxDurationMinutes,
+      minElevationGainM,
+      maxElevationGainM,
       startDate,
       endDate,
       limit,
@@ -94,9 +173,76 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
       search,
       excludeChildren,
     }) => {
+      // 1. Validasi nilai negatif ditolak
+      if (
+        (minDistanceKm !== undefined && minDistanceKm < 0) ||
+        (maxDistanceKm !== undefined && maxDistanceKm < 0)
+      ) {
+        return errorResult("Jarak (minDistanceKm / maxDistanceKm) tidak boleh bernilai negatif.");
+      }
+      if (
+        (minDurationMinutes !== undefined && minDurationMinutes < 0) ||
+        (maxDurationMinutes !== undefined && maxDurationMinutes < 0)
+      ) {
+        return errorResult("Durasi (minDurationMinutes / maxDurationMinutes) tidak boleh bernilai negatif.");
+      }
+      if (
+        (minElevationGainM !== undefined && minElevationGainM < 0) ||
+        (maxElevationGainM !== undefined && maxElevationGainM < 0)
+      ) {
+        return errorResult("Elevasi (minElevationGainM / maxElevationGainM) tidak boleh bernilai negatif.");
+      }
+
+      // 2. Validasi min <= max
+      if (
+        minDistanceKm !== undefined &&
+        maxDistanceKm !== undefined &&
+        minDistanceKm > maxDistanceKm
+      ) {
+        return errorResult("minDistanceKm tidak boleh lebih besar dari maxDistanceKm.");
+      }
+      if (
+        minDurationMinutes !== undefined &&
+        maxDurationMinutes !== undefined &&
+        minDurationMinutes > maxDurationMinutes
+      ) {
+        return errorResult("minDurationMinutes tidak boleh lebih besar dari maxDurationMinutes.");
+      }
+      if (
+        minElevationGainM !== undefined &&
+        maxElevationGainM !== undefined &&
+        minElevationGainM > maxElevationGainM
+      ) {
+        return errorResult("minElevationGainM tidak boleh lebih besar dari maxElevationGainM.");
+      }
+
+      // 3. Konversi satuan ke meter dan detik dengan pembulatan Math.round
+      const minDistance =
+        minDistanceKm !== undefined ? Math.round(minDistanceKm * 1000) : undefined;
+      const maxDistance =
+        maxDistanceKm !== undefined ? Math.round(maxDistanceKm * 1000) : undefined;
+      const minDuration =
+        minDurationMinutes !== undefined ? Math.round(minDurationMinutes * 60) : undefined;
+      const maxDuration =
+        maxDurationMinutes !== undefined ? Math.round(maxDurationMinutes * 60) : undefined;
+      const minElevation =
+        minElevationGainM !== undefined ? Math.round(minElevationGainM) : undefined;
+      const maxElevation =
+        maxElevationGainM !== undefined ? Math.round(maxElevationGainM) : undefined;
+
       const res = await client.searchActivities({
         activityType,
         activitySubType,
+        eventType,
+        favorite,
+        excludedActivitySubType,
+        requiredField,
+        minDistance,
+        maxDistance,
+        minDuration,
+        maxDuration,
+        minElevation,
+        maxElevation,
         startDate,
         endDate,
         limit,
@@ -107,7 +253,14 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
         excludeChildren,
       });
 
-      if (isApiError(res)) return errorResult(res.message);
+      if (isApiError(res)) {
+        if (res.statusCode === 400 || res.message.includes("400")) {
+          return errorResult(
+            `Parameter pencarian tidak valid (HTTP 400). Pastikan bahwa activityType merupakan tipe induk (seperti 'running' atau 'cycling'), dan jika activitySubType disertakan, pastikan subtipe tersebut valid dan berada di bawah parent type yang bersangkutan (misal: activitySubType 'trail_running' dengan activityType 'running'). Detail server: ${res.message}`,
+          );
+        }
+        return errorResult(res.message);
+      }
       return successResult(res.data);
     },
   );

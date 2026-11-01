@@ -48,6 +48,16 @@ export interface SearchActivitiesParams {
   limit?: number;
   activityType?: string;
   activitySubType?: string;
+  eventType?: string;
+  favorite?: number;
+  excludedActivitySubType?: string[];
+  requiredField?: string[];
+  minDistance?: number;
+  maxDistance?: number;
+  minDuration?: number;
+  maxDuration?: number;
+  minElevation?: number;
+  maxElevation?: number;
   startDate?: string;
   endDate?: string;
   sortOrder?: "asc" | "desc";
@@ -84,7 +94,10 @@ export class GarminHttpClient {
   private async request<T>(
     endpoint: string,
     options: {
-      params?: Record<string, string | number | boolean | undefined>;
+      params?: Record<
+        string,
+        string | number | boolean | Array<string | number> | undefined
+      >;
       responseType?: "json" | "arrayBuffer";
     } = {},
   ): Promise<ApiResult<T>> {
@@ -92,7 +105,15 @@ export class GarminHttpClient {
     if (options.params) {
       for (const [key, value] of Object.entries(options.params)) {
         if (value !== undefined) {
-          url.searchParams.set(key, String(value));
+          if (Array.isArray(value)) {
+            for (const item of value) {
+              if (item !== undefined) {
+                url.searchParams.append(key, String(item));
+              }
+            }
+          } else {
+            url.searchParams.set(key, String(value));
+          }
         }
       }
     }
@@ -202,6 +223,16 @@ export class GarminHttpClient {
           limit: params.limit,
           activityType: params.activityType,
           activitySubType: params.activitySubType,
+          eventType: params.eventType,
+          favorite: params.favorite,
+          excludedActivitySubType: params.excludedActivitySubType,
+          requiredField: params.requiredField,
+          minDistance: params.minDistance,
+          maxDistance: params.maxDistance,
+          minDuration: params.minDuration,
+          maxDuration: params.maxDuration,
+          minElevation: params.minElevation,
+          maxElevation: params.maxElevation,
           startDate: params.startDate,
           endDate: params.endDate,
           sortOrder: params.sortOrder,

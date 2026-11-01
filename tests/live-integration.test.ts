@@ -106,4 +106,20 @@ describe("Live Running Science Integration", () => {
       expect(Array.isArray(res.data)).toBe(true);
     }
   }, 20000);
+
+  it("harus memfilter searchActivities dengan minDistance >= 1000m (minDistanceKm=1)", async () => {
+    const client = new GarminHttpClient({ isSandbox: false });
+    const res = await client.searchActivities({
+      activityType: "running",
+      minDistance: 1000,
+      limit: 5,
+    });
+    expect("error" in res && res.error).toBeFalsy();
+    if (!("error" in res) && Array.isArray(res.data)) {
+      expect(res.data.length).toBeGreaterThan(0);
+      for (const act of res.data) {
+        expect(act.distance).toBeGreaterThanOrEqual(1000);
+      }
+    }
+  }, 20000);
 });

@@ -390,7 +390,7 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Get Daily Summaries Range V2",
       description:
-        "Ambil ringkasan metrik kesehatan harian pengguna (User Daily Summaries V2) untuk rentang tanggal tertentu (format YYYY-MM-DD). Batas resmi Garmin OpenAPI adalah 365 hari (1 tahun) per request; rentang tanggal yang lebih panjang akan dipecah dan digabungkan secara otomatis. Default mode 'compact' menyajikan field inti dari skema resmi OpenAPI UserDailySummaryV2DTO: calendarDate, uuid, movement (totalSteps, stepGoal, totalDistanceMeters), calories (totalKilocalories, activeKilocalories, restingKilocalories), heartRate (restingHeartRate, minHeartRate, maxHeartRate), stress (averageStressLevel, maxStressLevel, qualifier), dan bodyBattery (chargedValue, drainedValue, minValue, maxValue). Mode 'full' menyediakan seluruh payload data mentah namun dibatasi maksimal 31 hari per query.",
+        "Ambil ringkasan metrik kesehatan harian pengguna (User Daily Summaries V2) untuk rentang tanggal tertentu (format YYYY-MM-DD). Batas resmi Garmin OpenAPI adalah 365 hari (1 tahun) per request; rentang tanggal yang lebih panjang akan dipecah dan digabungkan secara otomatis. Default mode 'compact' menyajikan field inti dari skema resmi OpenAPI UserDailySummaryV2DTO (tanpa field uuid internal agar hemat token): calendarDate, movement (totalSteps, stepGoal, totalDistanceMeters), calories (totalKilocalories, activeKilocalories, restingKilocalories), heartRate (restingHeartRate, minHeartRate, maxHeartRate), stress (averageStressLevel, maxStressLevel, qualifier), dan bodyBattery (chargedValue, drainedValue, minValue, maxValue). Mode 'full' menyediakan seluruh payload data mentah namun dibatasi maksimal 31 hari per query.",
       inputSchema: {
         startDate: z.string().describe("Tanggal mulai pencarian (format YYYY-MM-DD)."),
         endDate: z.string().describe("Tanggal akhir pencarian (format YYYY-MM-DD)."),
@@ -421,6 +421,7 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
       }
 
       // Mode 'compact': Ekstraksi field inti yang namanya ADA di skema UserDailySummaryV2DTO
+      // Field uuid Garmin sengaja dibuang di mode compact untuk menghemat context window LLM.
       const compactItems = items.map((item) => {
         const steps = item.movement?.steps as
           | { value?: number; goal?: number; distanceInMeters?: number }
@@ -440,7 +441,6 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
 
         return {
           calendarDate: item.calendarDate,
-          uuid: item.uuid,
           movement: {
             totalSteps: steps?.value ?? (item.movement?.totalSteps as number | undefined),
             stepGoal: steps?.goal ?? (item.movement?.stepGoal as number | undefined),

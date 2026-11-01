@@ -377,6 +377,7 @@ export class MockGarminClient {
       data: {
         data: [
           {
+            uuid: "mock-v2-uuid-1",
             calendarDate: startDate,
             movement: { totalSteps: 11450, stepGoal: 10000, totalDistanceMeters: 9240 },
             calories: { totalKilocalories: 2420, activeKilocalories: 680, bmrKilocalories: 1740 },

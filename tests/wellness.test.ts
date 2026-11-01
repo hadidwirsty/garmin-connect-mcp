@@ -119,6 +119,8 @@ describe("Wellness Tools (TDD)", () => {
     expect(parsedCompact[0].calendarDate).toBe("2026-10-01");
     expect(parsedCompact[0].movement.totalSteps).toBe(11450);
     expect(parsedCompact[0].heartRate.restingHeartRate).toBe(48);
+    // Verifikasi uuid dibuang dari mode compact untuk hemat token
+    expect(parsedCompact[0].uuid).toBeUndefined();
 
     // 2. Mode full valid (<= 31 hari)
     const resultFull = await registeredTools["garmin_get_daily_summaries_range"].handler({
@@ -129,6 +131,7 @@ describe("Wellness Tools (TDD)", () => {
     const parsedFull = JSON.parse(resultFull.content[0].text);
     expect(Array.isArray(parsedFull)).toBe(true);
     expect(parsedFull[0].calendarDate).toBe("2026-10-01");
+    expect(parsedFull[0].uuid).toBe("mock-v2-uuid-1");
 
     // 3. Mode full ditolak bila > 31 hari
     const resultFullRejected = await registeredTools["garmin_get_daily_summaries_range"].handler({

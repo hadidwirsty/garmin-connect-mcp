@@ -173,7 +173,20 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
       garmin_get_hrv_range: { fromDate: "2026-10-25", toDate: "2026-10-25" },
       garmin_get_stress_range: { startDate: "2026-10-25", endDate: "2026-10-25" },
       garmin_get_weight_data: { startDate: "2026-10-25", endDate: "2026-10-25" },
-      garmin_search_activities: {},
+      garmin_search_activities: {
+        activityType: "running",
+        activitySubType: "trail_running",
+        eventType: "race",
+        favorite: 1,
+        excludedActivitySubType: ["treadmill_running", "track_running"],
+        requiredField: ["avgPower"],
+        minDistanceKm: 10.5,
+        maxDistanceKm: 21.1,
+        minDurationMinutes: 45,
+        maxDurationMinutes: 120,
+        minElevationGainM: 150,
+        maxElevationGainM: 600,
+      },
       garmin_get_activity_details: { activityId: 12345 },
       garmin_get_activity_workouts: { activityId: 12345 },
       garmin_compare_activities: { activityIdA: 12345, activityIdB: 67890 },
@@ -188,13 +201,18 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
     };
 
     it("seluruh 24 tool saat dieksekusi harus memanggil persis endpoint yang tercatat di TOOL_ENDPOINT_REGISTRY", async () => {
-      const recordedCalls: Array<{ method: string; pathname: string }> = [];
+      const recordedCalls: Array<{
+        method: string;
+        pathname: string;
+        searchParams: URLSearchParams;
+      }> = [];
 
       const mockFetch = async (url: string | URL | Request, opts?: RequestInit) => {
         const parsed = new URL(url.toString());
         recordedCalls.push({
           method: opts?.method ?? "GET",
           pathname: parsed.pathname,
+          searchParams: parsed.searchParams,
         });
 
         // Tangani endpoint unduhan biner FIT
@@ -272,6 +290,28 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
             ", ",
           )}]`,
         ).toEqual([...expectedMethodPaths].sort());
+
+        // Verifikasi nama query dan konversi satuan untuk garmin_search_activities
+        if (toolName === "garmin_search_activities") {
+          const call = recordedCalls[0];
+          expect(call.searchParams.get("activityType")).toBe("running");
+          expect(call.searchParams.get("activitySubType")).toBe("trail_running");
+          expect(call.searchParams.get("eventType")).toBe("race");
+          expect(call.searchParams.get("favorite")).toBe("1");
+          // Periksa parameter berulang (array di spec)
+          expect(call.searchParams.getAll("excludedActivitySubType")).toEqual([
+            "treadmill_running",
+            "track_running",
+          ]);
+          expect(call.searchParams.getAll("requiredField")).toEqual(["avgPower"]);
+          // Periksa konversi satuan ke meter & detik dengan pembulatan
+          expect(call.searchParams.get("minDistance")).toBe("10500"); // 10.5 km -> 10500 m
+          expect(call.searchParams.get("maxDistance")).toBe("21100"); // 21.1 km -> 21100 m
+          expect(call.searchParams.get("minDuration")).toBe("2700"); // 45 min -> 2700 s
+          expect(call.searchParams.get("maxDuration")).toBe("7200"); // 120 min -> 7200 s
+          expect(call.searchParams.get("minElevation")).toBe("150"); // 150 m
+          expect(call.searchParams.get("maxElevation")).toBe("600"); // 600 m
+        }
       }
     });
   });
