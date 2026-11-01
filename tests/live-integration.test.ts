@@ -122,4 +122,38 @@ describe("Live Running Science Integration", () => {
       }
     }
   }, 20000);
+
+  it("harus mengambil aktivitas lari dengan requiredField=vO2MaxValue dan membandingkan VO2 Max dari FIT", async () => {
+    const client = new GarminHttpClient({ isSandbox: false });
+    const searchRes = await client.searchActivities({
+      activityType: "running",
+      requiredField: ["vO2MaxValue"],
+      limit: 10,
+    });
+    expect("error" in searchRes && searchRes.error).toBeFalsy();
+
+    if (!("error" in searchRes) && Array.isArray(searchRes.data)) {
+      expect(searchRes.data.length).toBeGreaterThan(0);
+      const candidates = searchRes.data.slice(0, 3);
+
+      for (const act of candidates) {
+        const fitRes = await client.downloadActivityFit(act.activityId);
+        expect("error" in fitRes && fitRes.error).toBeFalsy();
+        if (!("error" in fitRes) || !fitRes.error) {
+          const parsed = FitTelemetryParser.parse(fitRes.data);
+          expect(parsed.vo2MaxExact).toBeDefined();
+
+          if (act.vO2MaxValue !== undefined && parsed.vo2MaxExact !== undefined) {
+            const searchVal = Number(act.vO2MaxValue);
+            const diff = Math.abs(parsed.vo2MaxExact - searchVal);
+            const tolerance = 0.5; // toleransi pembulatan sesuai presisi nilai Garmin
+            expect(
+              diff <= tolerance,
+              `Selisih VO2 Max (${diff.toFixed(2)}) melebihi toleransi ${tolerance}`,
+            ).toBe(true);
+          }
+        }
+      }
+    }
+  }, 30000);
 });

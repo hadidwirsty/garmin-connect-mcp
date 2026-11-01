@@ -9,8 +9,8 @@ Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.co
 ## 🌟 Fitur Unggulan
 
 1. **Sub-Integer VO2 Max Extraction (Message 140 / max_met_data)**:
-   - Mengekstrak estimasi VO2 Max presisi tinggi dengan 2 angka di belakang desimal langsung dari struktur biner FIT message 140 field 7 (`vo2_max`, skala 65536 x 3.5 METs), mendeteksi fluktuasi kebugaran kardiorespirasi halus yang biasanya dibulatkan oleh aplikasi Garmin Connect standar.
-   - *Catatan Status Verifikasi*: Metode ekstraksi nomor message 140 field 7 ini didasarkan pada konvensi komunitas *reverse-engineering* Garmin FIT dan **belum terverifikasi terhadap FIT SDK resmi** (Official Garmin/ThisIsANT FIT SDK Profile).
+   - Mengekstrak estimasi VO2 Max presisi tinggi dengan 2 angka di belakang desimal langsung dari struktur biner FIT message 140 field 7 (`vo2_max`, skala `(raw * 3.5) / 65536`), mendeteksi fluktuasi kebugaran kardiorespirasi halus yang biasanya dibulatkan oleh aplikasi Garmin Connect standar.
+   - *Asal-Usul & Transparansi*: Penamaan message "max_met_data", field 7, dan rumus skala `(raw * 3.5) / 65536` bersumber sepenuhnya dari **pengetahuan komunitas reverse-engineering Garmin FIT** (seperti proyek open-source GoldenCheetah, Fitparse, dan forum pengembang endurance), bukan dari dokumen profil SDK resmi Garmin/ANT (merupakan struktur proprietary internal Garmin yang tidak didokumentasikan di profil SDK publik).
 2. **Head-to-Head Activity Comparison (`garmin_compare_activities`)**:
    - Membandingkan dua sesi lari secara menyeluruh: *pace delta*, *heart rate delta*, *cadence delta*, *elevation gain*, serta *Efficiency Factor* ($EF = \frac{\text{Speed}}{\text{HR}}$) untuk evaluasi progres periodisasi latihan yang obyektif.
 3. **Automated Personal Records & Best Efforts (`garmin_get_personal_records`)**:
