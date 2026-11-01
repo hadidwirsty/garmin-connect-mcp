@@ -3,7 +3,7 @@
  * Menangani otomatisasi autentikasi Bearer, error handling, retry 401, dan mode sandbox.
  */
 
-import { GarminAuthManager } from "./auth.js";
+import { GarminAuthError, GarminAuthManager, sanitizeMessage } from "./auth.js";
 import { GARMIN_ENDPOINTS, buildEndpoint } from "./endpoints.js";
 import { MockGarminClient } from "./mock-client.js";
 import {
@@ -41,7 +41,7 @@ import type {
   GarminWellnessActivitySummary,
   GarminWorkoutSummary,
 } from "../types/garmin-api.js";
-import type { ApiResult } from "../types/mcp.js";
+import type { ApiResult, GarminErrorCode } from "../types/mcp.js";
 
 export interface SearchActivitiesParams {
   start?: number;
@@ -131,40 +131,162 @@ export class GarminHttpClient {
       });
     };
 
+    let token: string;
     try {
-      let token = await this.authManager.getAccessToken();
-      let response = await executeFetch(token);
-
-      // Tangani token kedaluwarsa (401) dengan retry sekali
-      if (response.status === 401) {
-        this.authManager.invalidateToken();
-        token = await this.authManager.getAccessToken();
-        response = await executeFetch(token);
-      }
-
-      if (!response.ok) {
-        const errorText = await response.text().catch(() => "");
+      token = await this.authManager.getAccessToken();
+    } catch (err: unknown) {
+      if (
+        err instanceof GarminAuthError ||
+        (typeof err === "object" && err !== null && "errorCode" in err)
+      ) {
+        const authErr = err as {
+          errorCode?: GarminErrorCode;
+          statusCode?: number;
+          message?: string;
+        };
         return {
           error: true,
-          statusCode: response.status,
-          message: `Garmin API error (${response.status} ${response.statusText}): ${errorText}`,
+          errorCode: authErr.errorCode ?? "AUTH_KEY_REJECTED",
+          statusCode: authErr.statusCode,
+          message: authErr.message ?? String(err),
+        };
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        error: true,
+        errorCode: "NETWORK_ERROR",
+        message: sanitizeMessage(
+          `Gagal autentikasi Garmin: ${msg} / Authentication failed: ${msg}`,
+          this.authManager.getApiKey?.(),
+        ),
+      };
+    }
+
+    let response: Response;
+    try {
+      response = await executeFetch(token);
+    } catch (netErr: unknown) {
+      const msg = netErr instanceof Error ? netErr.message : String(netErr);
+      return {
+        error: true,
+        errorCode: "NETWORK_ERROR",
+        message: sanitizeMessage(
+          `Koneksi jaringan ke server Garmin gagal: ${msg} / Network connection to Garmin server failed: ${msg}`,
+          token,
+          this.authManager.getApiKey?.(),
+        ),
+      };
+    }
+
+    // Tangani token kedaluwarsa (401) dengan retry sekali
+    if (response.status === 401) {
+      this.authManager.invalidateToken();
+      try {
+        token = await this.authManager.getAccessToken();
+      } catch (err: unknown) {
+        if (
+          err instanceof GarminAuthError ||
+          (typeof err === "object" && err !== null && "errorCode" in err)
+        ) {
+          const authErr = err as {
+            errorCode?: GarminErrorCode;
+            statusCode?: number;
+            message?: string;
+          };
+          return {
+            error: true,
+            errorCode: authErr.errorCode ?? "AUTH_KEY_REJECTED",
+            statusCode: authErr.statusCode,
+            message: authErr.message ?? String(err),
+          };
+        }
+        return {
+          error: true,
+          errorCode: "AUTH_KEY_REJECTED",
+          message: `Gagal memperbarui token setelah 401: ${err instanceof Error ? err.message : String(err)}`,
         };
       }
 
-      if (options.responseType === "arrayBuffer") {
-        const buffer = await response.arrayBuffer();
-        return { data: buffer as unknown as T };
+      try {
+        response = await executeFetch(token);
+      } catch (netErr: unknown) {
+        const msg = netErr instanceof Error ? netErr.message : String(netErr);
+        return {
+          error: true,
+          errorCode: "NETWORK_ERROR",
+          message: sanitizeMessage(
+            `Koneksi jaringan ke server Garmin gagal saat retry: ${msg} / Network connection to Garmin server failed during retry: ${msg}`,
+            token,
+            this.authManager.getApiKey?.(),
+          ),
+        };
       }
 
-      const json = (await response.json()) as T;
-      return { data: json };
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
+      // Bila setelah refresh token tetap 401 -> AUTH_TOKEN_REJECTED
+      if (response.status === 401) {
+        return {
+          error: true,
+          errorCode: "AUTH_TOKEN_REJECTED",
+          statusCode: 401,
+          message:
+            "Akses ditolak (HTTP 401): Bearer token tidak valid atau ditolak oleh server setelah percobaan pembaruan token. / Access denied (HTTP 401): Bearer token is invalid or rejected by the server after token refresh attempt.",
+        };
+      }
+    }
+
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => "");
+      const sanitizedBody = sanitizeMessage(errorText, token, this.authManager.getApiKey?.());
+
+      if (response.status === 429) {
+        const retryAfter = response.headers?.get?.("Retry-After");
+        const retryInfoId = retryAfter
+          ? ` Silakan coba lagi setelah ${retryAfter} detik.`
+          : ` Silakan coba lagi beberapa saat kemudian.`;
+        const retryInfoEn = retryAfter
+          ? ` Please retry after ${retryAfter} seconds.`
+          : ` Please try again later.`;
+        return {
+          error: true,
+          errorCode: "RATE_LIMITED",
+          statusCode: 429,
+          retryAfter: retryAfter ?? undefined,
+          message: `Batas laju permintaan terlampaui (HTTP 429).${retryInfoId} / Rate limit exceeded (HTTP 429).${retryInfoEn}`,
+        };
+      }
+
+      if (response.status >= 500 && response.status < 600) {
+        return {
+          error: true,
+          errorCode: "UPSTREAM_ERROR",
+          statusCode: response.status,
+          message: `Terjadi kesalahan internal pada server Garmin (HTTP ${response.status}). Silakan coba beberapa saat lagi. / Internal error occurred on Garmin upstream server (HTTP ${response.status}). Please try again later.`,
+        };
+      }
+
+      if (response.status === 400) {
+        return {
+          error: true,
+          errorCode: "BAD_REQUEST",
+          statusCode: 400,
+          message: `Permintaan tidak valid (HTTP 400). Konteks: ${sanitizedBody || response.statusText} / Bad request (HTTP 400). Context: ${sanitizedBody || response.statusText}`,
+        };
+      }
+
       return {
         error: true,
-        message: `Gagal memanggil Garmin API: ${message}`,
+        statusCode: response.status,
+        message: `Garmin API error (${response.status} ${response.statusText}): ${sanitizedBody}`,
       };
     }
+
+    if (options.responseType === "arrayBuffer") {
+      const buffer = await response.arrayBuffer();
+      return { data: buffer as unknown as T };
+    }
+
+    const json = (await response.json()) as T;
+    return { data: json };
   }
 
   public async getDailySummary(date: string): Promise<ApiResult<GarminDailySummary>> {

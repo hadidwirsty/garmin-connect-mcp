@@ -4,6 +4,14 @@
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
+export type GarminErrorCode =
+  | "AUTH_KEY_REJECTED"
+  | "AUTH_TOKEN_REJECTED"
+  | "RATE_LIMITED"
+  | "UPSTREAM_ERROR"
+  | "BAD_REQUEST"
+  | "NETWORK_ERROR";
+
 export interface ApiSuccess<T> {
   data: T;
 }
@@ -12,6 +20,8 @@ export interface ApiError {
   error: true;
   message: string;
   statusCode?: number;
+  errorCode?: GarminErrorCode;
+  retryAfter?: string | number;
 }
 
 export type ApiResult<T> = ApiSuccess<T> | ApiError;

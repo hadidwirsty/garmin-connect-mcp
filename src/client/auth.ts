@@ -10,6 +10,32 @@ import path from "node:path";
 import { config } from "../config.js";
 
 import type { GarminTokenResponse } from "../types/garmin-api.js";
+import type { GarminErrorCode } from "../types/mcp.js";
+
+export class GarminAuthError extends Error {
+  public readonly errorCode: GarminErrorCode;
+  public readonly statusCode?: number;
+
+  constructor(errorCode: GarminErrorCode, message: string, statusCode?: number) {
+    super(message);
+    this.name = "GarminAuthError";
+    this.errorCode = errorCode;
+    this.statusCode = statusCode;
+  }
+}
+
+export function sanitizeMessage(
+  message: string,
+  ...secrets: (string | undefined)[]
+): string {
+  let cleaned = message;
+  for (const secret of secrets) {
+    if (secret && typeof secret === "string" && secret.trim().length > 3) {
+      cleaned = cleaned.replaceAll(secret, "[REDACTED]");
+    }
+  }
+  return cleaned;
+}
 
 export interface ICacheStorage {
   read(): string | null;
@@ -114,10 +140,15 @@ export class GarminAuthManager {
     this.storage.clear();
   }
 
+  public getApiKey(): string {
+    return this.apiKey;
+  }
+
   public async getAccessToken(): Promise<string> {
     if (!this.apiKey) {
-      throw new Error(
-        "GARMIN_PERSONAL_API_KEY belum diset. Konfigurasikan lewat .env atau argumen constructor.",
+      throw new GarminAuthError(
+        "AUTH_KEY_REJECTED",
+        "GARMIN_PERSONAL_API_KEY belum diset. Konfigurasikan lewat .env atau argumen constructor. / GARMIN_PERSONAL_API_KEY is not configured.",
       );
     }
 
@@ -136,17 +167,80 @@ export class GarminAuthManager {
     }
 
     // 3. Token kosong atau hampir habis -> lakukan exchange baru ke Garmin API
-    const response = await this.fetchFn(this.tokenEndpoint, {
-      method: "POST",
-      headers: {
-        Authorization: `ApiKey ${this.apiKey}`,
-      },
-    });
+    const executeExchange = async () => {
+      return this.fetchFn(this.tokenEndpoint, {
+        method: "POST",
+        headers: {
+          Authorization: `ApiKey ${this.apiKey}`,
+        },
+      });
+    };
+
+    let response: Response;
+    try {
+      response = await executeExchange();
+      // Retry sekali bila status 5xx
+      if (response.status >= 500 && response.status < 600) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        response = await executeExchange();
+      }
+    } catch (netErr: unknown) {
+      // Retry sekali bila terjadi kesalahan jaringan sementara
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        response = await executeExchange();
+      } catch (retryErr: unknown) {
+        const msg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+        throw new GarminAuthError(
+          "NETWORK_ERROR",
+          sanitizeMessage(
+            `Koneksi jaringan gagal saat token exchange: ${msg} / Network error during token exchange: ${msg}`,
+            this.apiKey,
+          ),
+        );
+      }
+    }
 
     if (!response.ok) {
       const errorText = await response.text().catch(() => "");
-      throw new Error(
-        `Garmin token exchange gagal (status: ${response.status} ${response.statusText}): ${errorText}`,
+      const sanitizedBody = sanitizeMessage(errorText, this.apiKey);
+
+      // 401 atau 403: API Key ditolak / salah / dicabut -> JANGAN RETRY
+      if (response.status === 401 || response.status === 403) {
+        throw new GarminAuthError(
+          "AUTH_KEY_REJECTED",
+          "API Key Garmin Connect ditolak (kedaluwarsa, dicabut, atau salah). Silakan buat API key baru di https://developer.garmin.com/gc-developer-program/personal/ dan perbarui nilai GARMIN_PERSONAL_API_KEY di lingkungan Anda. / Garmin Connect API Key rejected (expired, revoked, or invalid). Please generate a new API key at https://developer.garmin.com/gc-developer-program/personal/ and update your GARMIN_PERSONAL_API_KEY environment variable.",
+          response.status,
+        );
+      }
+
+      if (response.status === 429) {
+        const retryAfter = response.headers?.get?.("Retry-After");
+        const retryInfoId = retryAfter
+          ? ` Silakan coba lagi setelah ${retryAfter} detik.`
+          : ` Silakan coba lagi beberapa saat kemudian.`;
+        const retryInfoEn = retryAfter
+          ? ` Please retry after ${retryAfter} seconds.`
+          : ` Please try again later.`;
+        throw new GarminAuthError(
+          "RATE_LIMITED",
+          `Batas laju permintaan terlampaui saat token exchange (HTTP 429).${retryInfoId} / Rate limit exceeded during token exchange (HTTP 429).${retryInfoEn}`,
+          429,
+        );
+      }
+
+      if (response.status >= 500) {
+        throw new GarminAuthError(
+          "UPSTREAM_ERROR",
+          `Terjadi kesalahan server Garmin saat token exchange (HTTP ${response.status}). Silakan coba beberapa saat lagi. / Internal server error during token exchange (HTTP ${response.status}). Please try again later.`,
+          response.status,
+        );
+      }
+
+      throw new GarminAuthError(
+        "BAD_REQUEST",
+        `Token exchange gagal (HTTP ${response.status}): ${sanitizedBody || response.statusText} / Token exchange failed (HTTP ${response.status}): ${sanitizedBody || response.statusText}`,
+        response.status,
       );
     }
 

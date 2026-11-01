@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { GarminHttpClient } from "../src/client/garmin-client.js";
+import { GarminAuthError } from "../src/client/auth.js";
 
 import type { GarminAuthManager } from "../src/client/auth.js";
 
@@ -177,6 +178,216 @@ describe("GarminHttpClient (TDD)", () => {
         { calendarDate: "2026-09-01", sleepTimeSeconds: 28000 },
         { calendarDate: "2026-10-05", sleepTimeSeconds: 27000 },
       ],
+    });
+  });
+
+  describe("Fase 3a: Error Mapping & Credential Protection", () => {
+    const sentinelApiKey = "SENTINEL_SECRET_API_KEY_987654321";
+    const sentinelBearerToken = "SENTINEL_BEARER_TOKEN_ABCDEF123456";
+
+    it("harus memetakan error AUTH_KEY_REJECTED jika authManager gagal autentikasi key", async () => {
+      const mockAuthManager = {
+        getAccessToken: vi.fn().mockRejectedValue(
+          new GarminAuthError(
+            "AUTH_KEY_REJECTED",
+            "API Key Garmin Connect ditolak (kedaluwarsa, dicabut, atau salah). Silakan buat API key baru di https://developer.garmin.com/gc-developer-program/personal/ dan perbarui nilai GARMIN_PERSONAL_API_KEY di lingkungan Anda. / Garmin Connect API Key rejected (expired, revoked, or invalid). Please generate a new API key at https://developer.garmin.com/gc-developer-program/personal/ and update your GARMIN_PERSONAL_API_KEY environment variable.",
+            401,
+          ),
+        ),
+        invalidateToken: vi.fn(),
+        getApiKey: () => sentinelApiKey,
+      } as unknown as GarminAuthManager;
+
+      const client = new GarminHttpClient({
+        authManager: mockAuthManager,
+        fetchFn: vi.fn() as unknown as typeof fetch,
+        isSandbox: false,
+      });
+
+      const res = await client.getDailySummary("2026-10-25");
+      expect("error" in res && res.error).toBe(true);
+      if ("error" in res) {
+        expect(res.errorCode).toBe("AUTH_KEY_REJECTED");
+        expect(res.statusCode).toBe(401);
+        expect(res.message).toContain("https://developer.garmin.com/gc-developer-program/personal/");
+        expect(res.message).not.toContain(sentinelApiKey);
+      }
+    });
+
+    it("harus memetakan error AUTH_TOKEN_REJECTED jika request data tetap 401 setelah satu kali refresh token", async () => {
+      const mockAuthManager = {
+        getAccessToken: vi.fn().mockResolvedValue(sentinelBearerToken),
+        invalidateToken: vi.fn(),
+        getApiKey: () => sentinelApiKey,
+      } as unknown as GarminAuthManager;
+
+      const mockFetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 401,
+        statusText: "Unauthorized",
+        text: async () => "Token rejected",
+      });
+
+      const client = new GarminHttpClient({
+        authManager: mockAuthManager,
+        fetchFn: mockFetch as unknown as typeof fetch,
+        isSandbox: false,
+      });
+
+      const res = await client.getDailySummary("2026-10-25");
+      expect("error" in res && res.error).toBe(true);
+      if ("error" in res) {
+        expect(res.errorCode).toBe("AUTH_TOKEN_REJECTED");
+        expect(res.statusCode).toBe(401);
+        expect(res.message).toContain("Akses ditolak (HTTP 401)");
+        expect(res.message).not.toContain(sentinelBearerToken);
+      }
+      expect(mockAuthManager.invalidateToken).toHaveBeenCalledTimes(1);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("harus memetakan error RATE_LIMITED dan mengekstrak Retry-After jika ada", async () => {
+      const mockAuthManager = {
+        getAccessToken: vi.fn().mockResolvedValue(sentinelBearerToken),
+        invalidateToken: vi.fn(),
+        getApiKey: () => sentinelApiKey,
+      } as unknown as GarminAuthManager;
+
+      const mockFetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 429,
+        statusText: "Too Many Requests",
+        headers: new Headers({ "Retry-After": "120" }),
+        text: async () => `Rate limit exceeded for token ${sentinelBearerToken}`,
+      });
+
+      const client = new GarminHttpClient({
+        authManager: mockAuthManager,
+        fetchFn: mockFetch as unknown as typeof fetch,
+        isSandbox: false,
+      });
+
+      const res = await client.getDailySummary("2026-10-25");
+      expect("error" in res && res.error).toBe(true);
+      if ("error" in res) {
+        expect(res.errorCode).toBe("RATE_LIMITED");
+        expect(res.statusCode).toBe(429);
+        expect(res.retryAfter).toBe("120");
+        expect(res.message).toContain("120 detik");
+        expect(res.message).not.toContain(sentinelBearerToken);
+      }
+    });
+
+    it("harus memetakan error RATE_LIMITED tanpa mengarang angka bila header Retry-After tidak ada", async () => {
+      const mockAuthManager = {
+        getAccessToken: vi.fn().mockResolvedValue("token_123"),
+        invalidateToken: vi.fn(),
+        getApiKey: () => sentinelApiKey,
+      } as unknown as GarminAuthManager;
+
+      const mockFetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 429,
+        statusText: "Too Many Requests",
+        headers: new Headers(),
+        text: async () => "Quota exceeded",
+      });
+
+      const client = new GarminHttpClient({
+        authManager: mockAuthManager,
+        fetchFn: mockFetch as unknown as typeof fetch,
+        isSandbox: false,
+      });
+
+      const res = await client.getDailySummary("2026-10-25");
+      expect("error" in res && res.error).toBe(true);
+      if ("error" in res) {
+        expect(res.errorCode).toBe("RATE_LIMITED");
+        expect(res.retryAfter).toBeUndefined();
+        expect(res.message).toContain("Silakan coba lagi beberapa saat kemudian");
+      }
+    });
+
+    it("harus memetakan error UPSTREAM_ERROR saat menerima respons 5xx dari Garmin", async () => {
+      const mockAuthManager = {
+        getAccessToken: vi.fn().mockResolvedValue("token_123"),
+        invalidateToken: vi.fn(),
+        getApiKey: () => sentinelApiKey,
+      } as unknown as GarminAuthManager;
+
+      const mockFetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 503,
+        statusText: "Service Unavailable",
+        text: async () => "Garmin backend maintenance",
+      });
+
+      const client = new GarminHttpClient({
+        authManager: mockAuthManager,
+        fetchFn: mockFetch as unknown as typeof fetch,
+        isSandbox: false,
+      });
+
+      const res = await client.getDailySummary("2026-10-25");
+      expect("error" in res && res.error).toBe(true);
+      if ("error" in res) {
+        expect(res.errorCode).toBe("UPSTREAM_ERROR");
+        expect(res.statusCode).toBe(503);
+        expect(res.message).toContain("Terjadi kesalahan internal pada server Garmin (HTTP 503)");
+      }
+    });
+
+    it("harus memetakan error BAD_REQUEST saat menerima respons 400 dari Garmin dengan konteks error", async () => {
+      const mockAuthManager = {
+        getAccessToken: vi.fn().mockResolvedValue("token_123"),
+        invalidateToken: vi.fn(),
+        getApiKey: () => sentinelApiKey,
+      } as unknown as GarminAuthManager;
+
+      const mockFetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 400,
+        statusText: "Bad Request",
+        text: async () => "Invalid date range parameters",
+      });
+
+      const client = new GarminHttpClient({
+        authManager: mockAuthManager,
+        fetchFn: mockFetch as unknown as typeof fetch,
+        isSandbox: false,
+      });
+
+      const res = await client.getDailySummary("2026-10-25");
+      expect("error" in res && res.error).toBe(true);
+      if ("error" in res) {
+        expect(res.errorCode).toBe("BAD_REQUEST");
+        expect(res.statusCode).toBe(400);
+        expect(res.message).toContain("Invalid date range parameters");
+      }
+    });
+
+    it("harus memetakan error NETWORK_ERROR saat fetch melempar exception jaringan", async () => {
+      const mockAuthManager = {
+        getAccessToken: vi.fn().mockResolvedValue(sentinelBearerToken),
+        invalidateToken: vi.fn(),
+        getApiKey: () => sentinelApiKey,
+      } as unknown as GarminAuthManager;
+
+      const mockFetch = vi.fn().mockRejectedValue(new Error("fetch failed: ENOTFOUND api.garmin.com"));
+
+      const client = new GarminHttpClient({
+        authManager: mockAuthManager,
+        fetchFn: mockFetch as unknown as typeof fetch,
+        isSandbox: false,
+      });
+
+      const res = await client.getDailySummary("2026-10-25");
+      expect("error" in res && res.error).toBe(true);
+      if ("error" in res) {
+        expect(res.errorCode).toBe("NETWORK_ERROR");
+        expect(res.message).toContain("Koneksi jaringan ke server Garmin gagal");
+        expect(res.message).not.toContain(sentinelBearerToken);
+      }
     });
   });
 });

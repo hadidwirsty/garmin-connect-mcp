@@ -122,4 +122,78 @@ describe("GarminAuthManager (TDD)", () => {
     expect(token).toBe("new_refreshed_token");
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
+
+  describe("Fase 3a: Error Mapping & Retry Policy di GarminAuthManager", () => {
+    it("harus melempar AUTH_KEY_REJECTED tanpa retry jika token endpoint merespons 401 atau 403", async () => {
+      const mockFetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 401,
+        statusText: "Unauthorized",
+        text: async () => "", // body kosong
+      });
+
+      const sentinelKey = "sentinel_secret_api_key_999";
+      const auth = new GarminAuthManager({
+        apiKey: sentinelKey,
+        fetchFn: mockFetch as unknown as typeof fetch,
+        storage: new MemoryStorage(),
+      });
+
+      await expect(auth.getAccessToken()).rejects.toMatchObject({
+        errorCode: "AUTH_KEY_REJECTED",
+        statusCode: 401,
+      });
+
+      // Verifikasi JANGAN RETRY pada 401/403
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+
+      // Verifikasi sentinel key TIDAK PERNAH muncul di pesan error
+      try {
+        await auth.getAccessToken();
+      } catch (err: unknown) {
+        const msg = (err as Error).message;
+        expect(msg).not.toContain(sentinelKey);
+        expect(msg).toContain("https://developer.garmin.com/gc-developer-program/personal/");
+      }
+    });
+
+    it("harus me-retry sekali jika token endpoint mengembalikan 5xx sebelum melempar UPSTREAM_ERROR", async () => {
+      const mockFetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 502,
+        statusText: "Bad Gateway",
+        text: async () => "Internal server failure",
+      });
+
+      const auth = new GarminAuthManager({
+        apiKey: "some_key_123",
+        fetchFn: mockFetch as unknown as typeof fetch,
+        storage: new MemoryStorage(),
+      });
+
+      await expect(auth.getAccessToken()).rejects.toMatchObject({
+        errorCode: "UPSTREAM_ERROR",
+        statusCode: 502,
+      });
+
+      // Verifikasi retry dilakukan 1 kali (total 2 panggilan)
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("harus me-retry sekali jika terjadi kesalahan jaringan saat token exchange sebelum melempar NETWORK_ERROR", async () => {
+      const mockFetch = vi.fn().mockRejectedValue(new Error("connect ECONNREFUSED 127.0.0.1:443"));
+
+      const auth = new GarminAuthManager({
+        apiKey: "some_key_123",
+        fetchFn: mockFetch as unknown as typeof fetch,
+        storage: new MemoryStorage(),
+      });
+
+      await expect(auth.getAccessToken()).rejects.toMatchObject({
+        errorCode: "NETWORK_ERROR",
+      });
+
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+  });
 });
