@@ -8,8 +8,9 @@ Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.co
 
 ## 🌟 Fitur Unggulan
 
-1. **Sub-Integer VO2 Max Extraction**:
-   - Mengekstrak estimasi VO2 Max presisi tinggi dengan 2 angka di belakang desimal langsung dari struktur biner FIT message 140 (`max_met_data`), mendeteksi fluktuasi kebugaran kardiorespirasi halus yang biasanya dibulatkan oleh aplikasi Garmin Connect standar.
+1. **Sub-Integer VO2 Max Extraction (Message 140 / max_met_data)**:
+   - Mengekstrak estimasi VO2 Max presisi tinggi dengan 2 angka di belakang desimal langsung dari struktur biner FIT message 140 field 7 (`vo2_max`, skala 65536 x 3.5 METs), mendeteksi fluktuasi kebugaran kardiorespirasi halus yang biasanya dibulatkan oleh aplikasi Garmin Connect standar.
+   - *Catatan Status Verifikasi*: Metode ekstraksi nomor message 140 field 7 ini didasarkan pada konvensi komunitas *reverse-engineering* Garmin FIT dan **belum terverifikasi terhadap FIT SDK resmi** (Official Garmin/ThisIsANT FIT SDK Profile).
 2. **Head-to-Head Activity Comparison (`garmin_compare_activities`)**:
    - Membandingkan dua sesi lari secara menyeluruh: *pace delta*, *heart rate delta*, *cadence delta*, *elevation gain*, serta *Efficiency Factor* ($EF = \frac{\text{Speed}}{\text{HR}}$) untuk evaluasi progres periodisasi latihan yang obyektif.
 3. **Automated Personal Records & Best Efforts (`garmin_get_personal_records`)**:
@@ -53,7 +54,7 @@ Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.co
 | | `garmin_get_wellness_activities_range` | Riwayat aktivitas kebugaran & relaksasi non-olahraga (jalan santai, breathwork, dsb.) secara adaptif (`fromDate`, `untilDate`). |
 | | `garmin_get_activity_details` | Rincian splits kilometer, pace rata-rata, elevasi, dan **Cardiac Drift (Aerobic Decoupling)** (`activityId`). |
 | | `garmin_get_activity_workouts` | Detail interval latihan terprogram dalam aktivitas (`activityId`). |
-| | `garmin_get_activity_streams` | **Unduh file FIT biner**, ekstrak telemetri per-detik dan **Sub-Integer VO2 Max** (`activityId`, `sampling`: `1s`\|`5s`\|`10s`\|`split`). |
+| | `garmin_get_activity_streams` | **Unduh file FIT biner**, ekstrak telemetri per-detik dan **Sub-Integer VO2 Max** (belum terverifikasi terhadap FIT SDK resmi) (`activityId`, `sampling`: `1s`\|`5s`\|`10s`\|`split`). |
 | **Running Science** | `garmin_compare_activities` | **Komparasi Head-to-Head** 2 sesi lari (pace delta, HR delta, EF, elevation) (`activityIdA`, `activityIdB`). |
 | | `garmin_get_personal_records` | **Deteksi Rekor Pribadi (PRs)** untuk 1K, 5K, 10K, HM, FM, dan Longest Run dari ringkasan total aktivitas dengan paginasi riwayat otomatis (`maxActivities`, `limit`). |
 

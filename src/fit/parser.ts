@@ -223,8 +223,11 @@ export class FitTelemetryParser {
               });
             }
           } else if (def.globalMsgNum === 140) {
-            // Global message 140 adalah "max_met_data" (Sub-Integer VO2 Max)
-            // Field 7 = vo2_max (uint16 / uint32, berskala 65536, dikalikan 3.5 METs)
+            // Global message 140: "max_met_data" (Sub-Integer VO2 Max)
+            // Field 7 = "vo2_max" (uint16 / uint32, berskala 65536, dikalikan 3.5 METs).
+            // CATATAN STATUS VERIFIKASI: Implementasi ekstraksi VO2 Max dari message 140 field 7 ini
+            // bersumber dari konvensi komunitas reverse-engineering Garmin FIT dan belum terverifikasi
+            // terhadap FIT SDK resmi (Official Garmin/ThisIsANT FIT SDK Profile).
             for (const field of def.fields) {
               if (offset + field.size > endOffset) break;
 
