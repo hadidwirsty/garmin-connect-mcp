@@ -372,7 +372,9 @@ export function mergeWeightRangeData(
   allSummaries.sort((a, b) => a.calendarDate.localeCompare(b.calendarDate));
 
   return {
-    totalAverage: undefined, // Agregat tidak tersedia untuk rentang yang dipecah ke beberapa chunk
+    aggregatesAvailable: false,
+    aggregatesNote:
+      "Agregat tidak tersedia untuk rentang yang dipecah / Aggregates not available for chunked ranges",
     previousDateWeight: chunks[0]?.previousDateWeight,
     nextDateWeight: chunks[chunks.length - 1]?.nextDateWeight,
     dailyWeightSummaries: allSummaries,

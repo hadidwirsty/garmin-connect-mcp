@@ -13,7 +13,8 @@ Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.co
 2. **Head-to-Head Activity Comparison (`garmin_compare_activities`)**:
    - Membandingkan dua sesi lari secara menyeluruh: *pace delta*, *heart rate delta*, *cadence delta*, *elevation gain*, serta *Efficiency Factor* ($EF = \frac{\text{Speed}}{\text{HR}}$) untuk evaluasi progres periodisasi latihan yang obyektif.
 3. **Automated Personal Records & Best Efforts (`garmin_get_personal_records`)**:
-   - Memindai riwayat aktivitas lari dan secara cerdas mengidentifikasi rekor terbaik (Best Efforts) untuk jarak 1K, 5K, 10K, Half Marathon, Marathon, dan *Longest Run*.
+   - Memindai riwayat aktivitas lari dan mengidentifikasi rekor terbaik (Best Efforts) untuk jarak 1K, 5K, 10K, Half Marathon, Marathon, dan *Longest Run* dari ringkasan keseluruhan aktivitas (*top-level activity summary*) yang total jaraknya berada dalam toleransi GPS perlombaan.
+   - *Batasan*: Algoritma mengevaluasi durasi total sesi lari penuh, bukan kalkulasi *rolling window* atau *split* di dalam aktivitas (misal: 5K tercepat di tengah lari 15K tidak dihitung sebagai rekor 5K). Paginasi otomatis menelusuri riwayat hingga batas `maxActivities` (default: 1000).
 4. **Cardiac Drift / Aerobic Decoupling Analysis**:
    - Tool `garmin_get_activity_details` secara otomatis menghitung *Aerobic Decoupling* ($Pw:HR$ / $Speed:HR$) dari *split/lap* lari untuk mendeteksi kelelahan kardiovaskular laten atau kecukupan hidrasi.
 5. **Composite Wellness Snapshot**:
@@ -46,15 +47,15 @@ Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.co
 | | `garmin_get_daily_summaries_range` | Ringkasan metrik kesehatan harian pengguna (V2), batas OpenAPI 365 hari per request, otomatis dipecah (*chunked*), mode `compact` (default, tanpa field `uuid` agar hemat token) atau `full` (maks. 31 hari) (`startDate`, `endDate`, `mode`). |
 | | `garmin_get_fitness_age` | Usia biologis, komponen BMI, resting HR (`date`: YYYY-MM-DD). |
 | | `garmin_get_spo2_data` | Saturasi oksigen darah harian Pulse Ox (`date`: YYYY-MM-DD). |
-| | `garmin_get_weight_data` | Riwayat berat badan dan tren BMI secara adaptif (`startDate`, `endDate`). |
+| | `garmin_get_weight_data` | Riwayat berat badan dan tren BMI secara adaptif; untuk rentang multi-chunk, agregat ditandai eksplisit `aggregatesAvailable: false` (`startDate`, `endDate`). |
 | | `garmin_get_user_profile` | Profil akun Garmin (nama tampilan, sistem pengukuran). |
-| **Aktivitas & Telemetri** | `garmin_search_activities` | Pencarian riwayat aktivitas olahraga dengan filter tipe induk (`activityType`), subtipe anak (`activitySubType`), klasifikasi acara (`eventType`), favorit (`favorite`), pengecualian subtipe (`excludedActivitySubType`), field wajib (`requiredField`), rentang jarak ramah LLM (`minDistanceKm`, `maxDistanceKm`), durasi (`minDurationMinutes`, `maxDurationMinutes`), elevasi (`minElevationGainM`, `maxElevationGainM`), rentang tanggal (`startDate`, `endDate`), pengurutan (`sortOrder`, `sortBy`), kata kunci (`search`), dan paginasi (`limit`, `start`). |
+| **Aktivitas & Telemetri** | `garmin_search_activities` | Pencarian riwayat aktivitas olahraga dengan filter tipe induk (`activityType`), subtipe anak (`activitySubType`), klasifikasi acara (`eventType`), favorit (`favorite`), pengecualian subtipe (`excludedActivitySubType`), field wajib terverifikasi OpenAPI (`requiredField`), rentang jarak ramah LLM (`minDistanceKm`, `maxDistanceKm`), durasi (`minDurationMinutes`, `maxDurationMinutes`), elevasi (`minElevationGainM`, `maxElevationGainM`), rentang tanggal (`startDate`, `endDate`), pengurutan (`sortOrder`, `sortBy`), kata kunci (`search`), dan paginasi (`limit`, `start`). |
 | | `garmin_get_wellness_activities_range` | Riwayat aktivitas kebugaran & relaksasi non-olahraga (jalan santai, breathwork, dsb.) secara adaptif (`fromDate`, `untilDate`). |
 | | `garmin_get_activity_details` | Rincian splits kilometer, pace rata-rata, elevasi, dan **Cardiac Drift (Aerobic Decoupling)** (`activityId`). |
 | | `garmin_get_activity_workouts` | Detail interval latihan terprogram dalam aktivitas (`activityId`). |
 | | `garmin_get_activity_streams` | **Unduh file FIT biner**, ekstrak telemetri per-detik dan **Sub-Integer VO2 Max** (`activityId`, `sampling`: `1s`\|`5s`\|`10s`\|`split`). |
 | **Running Science** | `garmin_compare_activities` | **Komparasi Head-to-Head** 2 sesi lari (pace delta, HR delta, EF, elevation) (`activityIdA`, `activityIdB`). |
-| | `garmin_get_personal_records` | **Deteksi Rekor Pribadi (PRs)** untuk 1K, 5K, 10K, HM, FM, dan Longest Run dengan paginasi riwayat otomatis (`maxActivities`, `limit`). |
+| | `garmin_get_personal_records` | **Deteksi Rekor Pribadi (PRs)** untuk 1K, 5K, 10K, HM, FM, dan Longest Run dari ringkasan total aktivitas dengan paginasi riwayat otomatis (`maxActivities`, `limit`). |
 
 ---
 

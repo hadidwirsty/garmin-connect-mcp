@@ -333,7 +333,7 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Get Weight Data Range",
       description:
-        "Ambil riwayat berat badan harian dan indeks massa tubuh (BMI) dalam rentang tanggal.",
+        "Ambil riwayat berat badan harian dan indeks massa tubuh (BMI) dalam rentang tanggal. Bila rentang tanggal dipecah menjadi beberapa chunk (multi-chunk), field agregat rata-rata ditandai dengan aggregatesAvailable: false dan catatan penjelas, sedangkan ringkasan harian tetap digabungkan secara lengkap.",
       inputSchema: {
         startDate: z.string().describe("Tanggal mulai (YYYY-MM-DD)."),
         endDate: z.string().describe("Tanggal akhir (YYYY-MM-DD)."),

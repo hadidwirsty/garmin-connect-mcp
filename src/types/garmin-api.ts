@@ -261,6 +261,8 @@ export interface GarminStressRangeItem {
 
 export interface GarminWeightRangeData {
   totalAverage?: number;
+  aggregatesAvailable?: boolean;
+  aggregatesNote?: string;
   previousDateWeight?: number;
   nextDateWeight?: number;
   dailyWeightSummaries?: Array<{
@@ -268,6 +270,7 @@ export interface GarminWeightRangeData {
     weight?: number;
     bmi?: number;
   }>;
+  [key: string]: unknown;
 }
 
 export interface GarminWorkoutSummary {

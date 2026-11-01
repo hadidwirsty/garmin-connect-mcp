@@ -343,7 +343,7 @@ describe("Range Helper & Chunking Engine (TDD)", () => {
       });
     });
 
-    it("mergeWeightRangeData harus menghapus totalAverage jika rentang terpecah menjadi multi-chunk untuk mencegah agregat palsu", () => {
+    it("mergeWeightRangeData harus menyertakan penanda eksplisit aggregatesAvailable: false jika rentang terpecah menjadi multi-chunk", () => {
       const chunk1: GarminWeightRangeData = {
         totalAverage: { weight: 70.0 } as unknown as number,
         previousDateWeight: 69.5,
@@ -367,8 +367,19 @@ describe("Range Helper & Chunking Engine (TDD)", () => {
       const merged = mergeWeightRangeData([chunk1, chunk2]);
 
       expect(merged.dailyWeightSummaries?.length).toBe(4);
-      // Field totalAverage wajib dihapus (undefined) karena agregat multi-chunk tidak dapat dihitung ulang dengan benar
+      // Field totalAverage wajib tidak diset, digantikan oleh penanda eksplisit
       expect(merged.totalAverage).toBeUndefined();
+      expect(merged.aggregatesAvailable).toBe(false);
+      expect(merged.aggregatesNote).toContain("Agregat tidak tersedia untuk rentang yang dipecah");
+
+      // Verifikasi penanda eksplisit tetap muncul setelah serialisasi JSON.stringify
+      const stringified = JSON.stringify(merged);
+      const parsedJson = JSON.parse(stringified);
+      expect(parsedJson.aggregatesAvailable).toBe(false);
+      expect(parsedJson.aggregatesNote).toBe(
+        "Agregat tidak tersedia untuk rentang yang dipecah / Aggregates not available for chunked ranges",
+      );
+
       // previousDateWeight dari chunk pertama
       expect(merged.previousDateWeight).toBe(69.5);
       // nextDateWeight dari chunk terakhir

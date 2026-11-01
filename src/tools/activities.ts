@@ -42,17 +42,10 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
             "Subtipe aktivitas anak (contoh: 'trail_running', 'track_running', 'road_cycling', 'open_water_swimming'). Boleh diisi tanpa activityType.",
           ),
         eventType: z
-          .enum([
-            "race",
-            "training",
-            "recreation",
-            "fitness",
-            "specialEvent",
-            "uncategorized",
-          ])
+          .string()
           .optional()
           .describe(
-            "Klasifikasi acara (contoh: 'race', 'training', 'recreation', 'fitness', 'specialEvent', 'uncategorized').",
+            "Klasifikasi acara Garmin (contoh nilai: 'race', 'training', 'recreation', 'fitness', 'specialEvent', 'uncategorized', dll.). Ditulis sebagai teks bebas, bukan daftar tertutup.",
           ),
         favorite: z
           .union([z.literal(1), z.literal(0), z.literal(-1)])
@@ -70,7 +63,7 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
           .array(z.string())
           .optional()
           .describe(
-            "Daftar field yang wajib ada/tidak bernilai null agar aktivitas disertakan (contoh: ['avgPower', 'avgHeartRate']). Dikirim berulang dalam parameter query.",
+            "Daftar nama properti aktivitas yang wajib bernilai tidak null agar aktivitas disertakan. Mengutip skema resmi SummarizedActivityDTO pada OpenAPI spec, contoh properti yang sah: 'avgPower', 'averageHR', 'elevationGain', 'vO2MaxValue', 'trainingStressScore'. Perhatian: Menyebut nama field yang tidak dikenal atau salah ketik dapat menyebabkan server mengembalikan daftar kosong.",
           ),
         minDistanceKm: z
           .number()
@@ -365,7 +358,7 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Get Personal Records & Best Efforts",
       description:
-        "Pindai riwayat aktivitas lari Garmin dan ekstrak pencapaian terbaik (Personal Records / Best Efforts) untuk jarak 1K, 5K, 10K, Half Marathon, Marathon, dan Longest Run. Secara otomatis menelusuri paginasi API hingga seluruh riwayat lari selesai atau mencapai batas maksimum yang ditentukan (default: 1000 aktivitas).",
+        "Pindai riwayat aktivitas lari Garmin dan ekstrak pencapaian terbaik (Personal Records / Best Efforts) untuk jarak 1K, 5K, 10K, Half Marathon, Marathon, dan Longest Run. Penjelasan algoritma & batasan: Rekor dihitung dari ringkasan keseluruhan aktivitas (top-level activity summary) yang jarak totalnya berada dalam rentang toleransi kategori perlombaan (contoh: 5K mencakup aktivitas 4.600m - 5.500m), lalu memilih aktivitas dengan durasi tercepat. Batasan: Tool TIDAK melakukan rolling-window interval per-detik di dalam suatu sesi (misal: split 5K tercepat di tengah-tengah lari 15K tidak akan terdeteksi sebagai rekor 5K). Secara otomatis menelusuri paginasi API hingga seluruh riwayat lari selesai atau mencapai batas maksimum yang ditentukan (default: 1000 aktivitas).",
       inputSchema: {
         maxActivities: z
           .number()

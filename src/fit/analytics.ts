@@ -314,7 +314,17 @@ export function compareActivities(
 }
 
 /**
- * Mencari upaya terbaik / Personal Records (PR) dari daftar aktivitas dengan rentang toleransi race-adapted.
+ * Mencari upaya terbaik / Personal Records (PR) dari daftar aktivitas.
+ *
+ * Catatan Algoritma & Batasan:
+ * Algoritma ini mengekstrak rekor dari RINGKASAN KESELURUHAN AKTIVITAS (top-level summary),
+ * BUKAN dari segmen, splits, atau rolling-window di dalam rekaman detik/stream aktivitas.
+ * Kategori jarak (1K, 5K, 10K, Half Marathon, Marathon) dicocokkan dengan memfilter aktivitas
+ * yang total jaraknya berada dalam rentang toleransi perlombaan (race day GPS tolerance),
+ * lalu memilih aktivitas dengan durasi keseluruhan tercepat.
+ * Batasan: Split 5K tercepat yang dilakukan di tengah-tengah sesi lari 15K tidak akan terdeteksi
+ * sebagai rekor 5K. Rekor 5K hanya diambil dari aktivitas yang memang berjarak ~5 km secara utuh.
+ * 'Longest Run' murni mencari aktivitas lari dengan total jarak tempuh terjauh.
  */
 export function findPersonalRecords(activities: ActivityRawInput[]): PersonalRecordItem[] {
   if (!activities || !Array.isArray(activities) || activities.length === 0) {
