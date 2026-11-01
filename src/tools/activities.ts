@@ -7,14 +7,18 @@ import { z } from "zod";
 import { defaultGarminClient } from "../client/garmin-client.js";
 import {
   calculateAerobicDecoupling,
+  calculateAerobicDecouplingFromSplits,
+  calculateAerobicDecouplingFromStream,
   compareActivities,
   extractActivitySplits,
   findPersonalRecords,
 } from "../fit/analytics.js";
+import { FitTelemetryParser } from "../fit/parser.js";
 import { errorResult, isApiError, successResult } from "../types/mcp.js";
 
 import type { GarminHttpClient } from "../client/garmin-client.js";
 import type { ActivityRawInput } from "../fit/analytics.js";
+import type { AerobicDecouplingResult } from "../types/biometrics.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 export function registerActivityTools(server: McpServer, clientInstance?: GarminHttpClient): void {
@@ -276,11 +280,29 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
       const data = (res.data ?? {}) as unknown as Record<string, unknown>;
       const splitsInput = extractActivitySplits(data);
 
-      if (splitsInput.length >= 2) {
-        const decoupling = calculateAerobicDecoupling(splitsInput);
-        if (decoupling.decouplingPct !== undefined) {
-          data["aerobicDecoupling"] = decoupling;
+      let decoupling: AerobicDecouplingResult | undefined;
+      // 1. Coba hitung decoupling berbasis stream (.FIT) terlebih dahulu
+      try {
+        const fitRes = await client.downloadActivityFit(activityId);
+        if (!isApiError(fitRes) && fitRes.data && fitRes.data.byteLength >= 14) {
+          const parsed = FitTelemetryParser.parse(fitRes.data);
+          if (parsed.records && parsed.records.length >= 2) {
+            decoupling = calculateAerobicDecouplingFromStream(parsed.records);
+          }
         }
+      } catch {
+        // Fallback jika unduh/parsing FIT gagal
+      }
+
+      // 2. Fallback berbasis splits jika stream tidak tersedia atau tidak menghasilkan kalkulasi
+      if (!decoupling || decoupling.decouplingPct === undefined) {
+        if (splitsInput.length >= 2) {
+          decoupling = calculateAerobicDecouplingFromSplits(splitsInput);
+        }
+      }
+
+      if (decoupling && decoupling.decouplingPct !== undefined) {
+        data["aerobicDecoupling"] = decoupling;
       }
 
       return successResult(data);

@@ -1,13 +1,20 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  CONVENTIONAL_MAX_MISSING_HR_RATIO,
+  CONVENTIONAL_MAX_SPEED_CV,
+  CONVENTIONAL_MIN_MOVING_DURATION_SECONDS,
+  CONVENTIONAL_STOPPED_SPEED_THRESHOLD_MPS,
   calculateAerobicDecoupling,
+  calculateAerobicDecouplingFromSplits,
+  calculateAerobicDecouplingFromStream,
   compareActivities,
   extractActivitySplits,
   findPersonalRecords,
   formatDuration,
   formatPaceFromSpeed,
 } from "../src/fit/analytics.js";
+import type { TelemetryPoint } from "../src/types/biometrics.js";
 
 describe("Fit Analytics & Running Science (TDD)", () => {
   describe("extractActivitySplits", () => {
@@ -47,31 +54,168 @@ describe("Fit Analytics & Running Science (TDD)", () => {
   });
 
   describe("calculateAerobicDecoupling", () => {
-    it("harus menghitung cardiac drift / aerobic decoupling secara akurat", () => {
-      // Split 1-4 vs Split 5-8
-      const splits = [
-        { distanceMeters: 1000, durationSeconds: 300, averageHeartRate: 140 }, // EF1 = (1000/300) / 140 = 3.333 / 140 = 0.02381
-        { distanceMeters: 1000, durationSeconds: 300, averageHeartRate: 140 },
-        { distanceMeters: 1000, durationSeconds: 300, averageHeartRate: 140 },
-        { distanceMeters: 1000, durationSeconds: 300, averageHeartRate: 140 },
-        // Second half: HR naik ke 148 pada pace yang sama (drift)
-        { distanceMeters: 1000, durationSeconds: 300, averageHeartRate: 148 },
-        { distanceMeters: 1000, durationSeconds: 300, averageHeartRate: 148 },
-        { distanceMeters: 1000, durationSeconds: 300, averageHeartRate: 148 },
-        { distanceMeters: 1000, durationSeconds: 300, averageHeartRate: 148 },
-      ];
+    describe("Stream-based Decoupling (Fase 3c TDD)", () => {
+      it("harus menghitung decoupling dari kecepatan konstan + HR naik linear dengan hasil cocok hitungan tangan", () => {
+        // 1200 detik (20 menit, memenuhi ambang minimum 1200 detik)
+        // Kecepatan konstan 3.0 m/s (CV = 0, memenuhi ambang CV <= 0.15)
+        // HR naik linear: HR(t) = 130 + 0.05 * t
+        // Paruh 1 (t = 0..599): rata-rata HR = 130 + 0.05 * (599 / 2) = 144.975 bpm
+        // Paruh 2 (t = 600..1199): rata-rata HR = 130 + 0.05 * ((600 + 1199) / 2) = 174.975 bpm
+        // EF1 = 3.0 / 144.975 = 0.0206932...
+        // EF2 = 3.0 / 174.975 = 0.0171453...
+        // Decoupling % = ((EF1 - EF2) / EF1) * 100 = (1 - 144.975 / 174.975) * 100 = (30 / 174.975) * 100 = 17.1453...% -> 17.1%
+        const stream: TelemetryPoint[] = [];
+        for (let t = 0; t < 1200; t++) {
+          stream.push({
+            timestamp: 1700000000000 + t * 1000,
+            timeOffsetSeconds: t,
+            speed: 3.0,
+            heartRate: 130 + 0.05 * t,
+          });
+        }
 
-      const result = calculateAerobicDecoupling(splits);
-      expect(result.decouplingPct).toBeDefined();
-      // Drift sekitar (148 - 140) / 148 * 100 = ~5.4%
-      expect(result.decouplingPct).toBeGreaterThan(5.0);
-      expect(result.decouplingPct).toBeLessThan(6.0);
-      expect(result.assessment).toContain("Drift");
+        const result = calculateAerobicDecouplingFromStream(stream);
+        expect(result.method).toBe("streams");
+        expect(result.firstHalfAvgSpeed).toBe(3);
+        expect(result.secondHalfAvgSpeed).toBe(3);
+        expect(result.firstHalfAvgHr).toBe(145.0);
+        expect(result.secondHalfAvgHr).toBe(175.0);
+        expect(result.decouplingPct).toBe(17.1);
+        expect(result.reliability?.reliable).toBe(true);
+        expect(result.reliability?.reasons).toHaveLength(0);
+        expect(result.assessment).toContain("Cardiac Drift Tinggi");
+      });
+
+      it("harus menghasilkan decoupling 0% bila kecepatan dan HR konstan", () => {
+        // 1200 sampel dengan speed 3.0 m/s dan HR 150 bpm
+        const stream: TelemetryPoint[] = [];
+        for (let t = 0; t < 1200; t++) {
+          stream.push({
+            timestamp: 1700000000000 + t * 1000,
+            timeOffsetSeconds: t,
+            speed: 3.0,
+            heartRate: 150,
+          });
+        }
+
+        const result = calculateAerobicDecouplingFromStream(stream);
+        expect(result.method).toBe("streams");
+        expect(result.decouplingPct).toBe(0);
+        expect(result.firstHalfEf).toBe(result.secondHalfEf);
+        expect(result.firstHalfAvgSpeed).toBe(3);
+        expect(result.secondHalfAvgSpeed).toBe(3);
+        expect(result.firstHalfAvgHr).toBe(150);
+        expect(result.secondHalfAvgHr).toBe(150);
+        expect(result.reliability?.reliable).toBe(true);
+        expect(result.reliability?.reasons).toHaveLength(0);
+        expect(result.assessment).toContain("Aerobik Sangat Stabil");
+      });
+
+      it("harus mengecualikan sampel berhenti (kecepatan hampir nol < 0.5 m/s)", () => {
+        // 1200 sampel bergerak konstan (speed 3.0 m/s, HR 150)
+        // Diselingi 300 sampel berhenti (speed 0 m/s atau 0.2 m/s, HR 80)
+        const stream: TelemetryPoint[] = [];
+        for (let t = 0; t < 1200; t++) {
+          stream.push({
+            timestamp: 1700000000000 + t * 1000,
+            timeOffsetSeconds: t,
+            speed: 3.0,
+            heartRate: 150,
+          });
+          // Tambahkan jeda berhenti setiap 400 detik
+          if (t % 400 === 0) {
+            for (let p = 0; p < 100; p++) {
+              stream.push({
+                timestamp: 1700000000000 + (t + 1) * 1000 + p * 1000,
+                timeOffsetSeconds: t + 1 + p,
+                speed: 0.1, // di bawah ambang CONVENTIONAL_STOPPED_SPEED_THRESHOLD_MPS (0.5)
+                heartRate: 80,
+              });
+            }
+          }
+        }
+
+        const result = calculateAerobicDecouplingFromStream(stream);
+        expect(result.method).toBe("streams");
+        // Sampel berhenti tidak boleh merusak kalkulasi moving run
+        expect(result.decouplingPct).toBe(0);
+        expect(result.firstHalfAvgSpeed).toBe(3);
+        expect(result.firstHalfAvgHr).toBe(150);
+        expect(result.reliability?.reliable).toBe(true);
+      });
+
+      it("harus menandai lari pendek (< 20 menit) sebagai tidak andal", () => {
+        // 600 sampel (10 menit, di bawah konvensi 1200 detik)
+        const stream: TelemetryPoint[] = [];
+        for (let t = 0; t < 600; t++) {
+          stream.push({
+            timestamp: 1700000000000 + t * 1000,
+            timeOffsetSeconds: t,
+            speed: 3.0,
+            heartRate: 150,
+          });
+        }
+
+        const result = calculateAerobicDecouplingFromStream(stream);
+        expect(result.reliability?.reliable).toBe(false);
+        expect(
+          result.reliability?.reasons.some(
+            (r) => r.includes("20 menit") || r.includes("1200"),
+          ),
+        ).toBe(true);
+      });
+
+      it("harus menandai data HR hilang (> 15%) sebagai tidak andal", () => {
+        // 1200 sampel bergerak: 300 sampel (25%) tanpa data HR (undefined)
+        const stream: TelemetryPoint[] = [];
+        for (let t = 0; t < 1200; t++) {
+          stream.push({
+            timestamp: 1700000000000 + t * 1000,
+            timeOffsetSeconds: t,
+            speed: 3.0,
+            heartRate: t < 300 ? undefined : 150,
+          });
+        }
+
+        const result = calculateAerobicDecouplingFromStream(stream);
+        expect(result.reliability?.reliable).toBe(false);
+        expect(
+          result.reliability?.reasons.some(
+            (r) => r.includes("15%") || r.includes("hilang"),
+          ),
+        ).toBe(true);
+      });
     });
 
-    it("harus mengembalikan undefined jika jumlah split tidak mencukupi (<2)", () => {
-      const result = calculateAerobicDecoupling([{ distanceMeters: 1000, durationSeconds: 300 }]);
-      expect(result.decouplingPct).toBeUndefined();
+    describe("Splits-based Decoupling (Fallback)", () => {
+      it("harus menghitung cardiac drift / aerobic decoupling dari splits dan menyertakan method: splits", () => {
+        // Split 1-4 vs Split 5-8 (total durasi 2400s > 1200s, CV stabil)
+        const splits = [
+          { distanceMeters: 1000, durationSeconds: 300, averageHeartRate: 140 },
+          { distanceMeters: 1000, durationSeconds: 300, averageHeartRate: 140 },
+          { distanceMeters: 1000, durationSeconds: 300, averageHeartRate: 140 },
+          { distanceMeters: 1000, durationSeconds: 300, averageHeartRate: 140 },
+          { distanceMeters: 1000, durationSeconds: 300, averageHeartRate: 148 },
+          { distanceMeters: 1000, durationSeconds: 300, averageHeartRate: 148 },
+          { distanceMeters: 1000, durationSeconds: 300, averageHeartRate: 148 },
+          { distanceMeters: 1000, durationSeconds: 300, averageHeartRate: 148 },
+        ];
+
+        const result = calculateAerobicDecoupling(splits);
+        expect(result.method).toBe("splits");
+        expect(result.decouplingPct).toBeDefined();
+        expect(result.decouplingPct).toBeGreaterThan(5.0);
+        expect(result.decouplingPct).toBeLessThan(6.0);
+        expect(result.assessment).toContain("Drift");
+        expect(result.reliability).toBeDefined();
+        expect(result.reliability?.reliable).toBe(true);
+      });
+
+      it("harus mengembalikan undefined / reliable: false jika jumlah split tidak mencukupi (<2)", () => {
+        const result = calculateAerobicDecoupling([{ distanceMeters: 1000, durationSeconds: 300 }]);
+        expect(result.decouplingPct).toBeUndefined();
+        expect(result.reliability?.reliable).toBe(false);
+      });
     });
   });
 

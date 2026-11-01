@@ -8,12 +8,34 @@ import type {
   ActivityComparisonResult,
   AerobicDecouplingResult,
   PersonalRecordItem,
+  TelemetryPoint,
 } from "../types/biometrics.js";
 
 /**
  * Tipe representasi payload aktivitas Garmin Connect (mendukung fleksibilitas DTO / summaryDTO).
  */
 export type ActivityRawInput = Record<string, unknown>;
+
+/**
+ * KONVENSI ambang batas untuk analisis Aerobic Decoupling (Cardiac Drift).
+ * Ditulis sebagai konvensi metodologi endurance sports science (misal: Joe Friel / TrainingPeaks), bukan fakta mutlak.
+ */
+export const CONVENTIONAL_STOPPED_SPEED_THRESHOLD_MPS = 0.5; // Kecepatan di bawah 0.5 m/s (~33 min/km) dikategorikan berhenti/jeda
+export const CONVENTIONAL_MIN_MOVING_DURATION_SECONDS = 1200; // Minimal 20 menit (1200 detik) durasi bergerak untuk drift yang stabil
+export const CONVENTIONAL_MAX_SPEED_CV = 0.15; // Maksimal 15% koefisien variasi kecepatan (CV = stdDev / mean) untuk steady-state run
+export const CONVENTIONAL_MAX_MISSING_HR_RATIO = 0.15; // Maksimal 15% proporsi sampel bergerak tanpa data HR sebelum dianggap tidak andal
+
+function getDecouplingAssessment(decouplingPct: number): string {
+  if (decouplingPct < 3.5) {
+    return "Aerobik Sangat Stabil (Decoupling Minimal - Aerobic Base Prima)";
+  } else if (decouplingPct <= 5.0) {
+    return "Aerobik Stabil (Beban Sesuai Kapasitas Aerobik Zona 2)";
+  } else if (decouplingPct <= 8.0) {
+    return "Cardiac Drift Moderat (Mulai Terjadi Kelelahan / Kebutuhan Hidrasi)";
+  } else {
+    return "Cardiac Drift Tinggi (>8% - Intensitas Melebihi Aerobic Base / Kelelahan Signifikan)";
+  }
+}
 
 /**
  * Format detik ke representasi MM:SS atau HH:MM:SS
@@ -94,14 +116,146 @@ export function extractActivitySplits(activityData: unknown): ActivitySplitInput
 }
 
 /**
- * Menghitung Aerobic Decoupling (Cardiac Drift: Pw:HR / Speed:HR) dari daftar splits / laps.
+ * Menghitung Aerobic Decoupling (Cardiac Drift: Pw:HR / Speed:HR) berbasis STREAM telemetri per-detik.
+ * Formula: Membandingkan rasio efisiensi paruh pertama (EF1) vs paruh kedua (EF2).
+ * EF = Rata-rata Speed (m/s) / Rata-rata Heart Rate (bpm)
+ * Decoupling % = ((EF1 - EF2) / EF1) * 100 (positif = cardiac drift)
+ */
+export function calculateAerobicDecouplingFromStream(
+  points: TelemetryPoint[],
+): AerobicDecouplingResult {
+  if (!points || points.length === 0) {
+    return {
+      method: "streams",
+      reliability: {
+        reliable: false,
+        reasons: ["Data stream kosong / Stream data is empty"],
+      },
+    };
+  }
+
+  // 1. Buang sampel dengan kecepatan hampir nol (berhenti/jeda)
+  const movingSamples = points.filter(
+    (p) => p.speed !== undefined && p.speed >= CONVENTIONAL_STOPPED_SPEED_THRESHOLD_MPS,
+  );
+
+  // 2. Evaluasi proporsi kehilangan denyut jantung (HR) pada sampel bergerak
+  const movingWithHr = movingSamples.filter(
+    (p) => p.heartRate !== undefined && p.heartRate > 0,
+  );
+  const missingHrCount = movingSamples.length - movingWithHr.length;
+  const missingHrRatio = movingSamples.length > 0 ? missingHrCount / movingSamples.length : 1;
+
+  const reasons: string[] = [];
+
+  if (missingHrRatio > CONVENTIONAL_MAX_MISSING_HR_RATIO) {
+    reasons.push(
+      "Proporsi denyut jantung (HR) yang hilang melebihi konvensi 15% dari total sampel bergerak / Missing HR data exceeds conventional 15% of moving samples",
+    );
+  }
+
+  // 3. Evaluasi durasi bergerak (sampel valid bergerak dengan data HR)
+  const totalMovingSeconds = movingWithHr.length;
+  if (totalMovingSeconds < CONVENTIONAL_MIN_MOVING_DURATION_SECONDS) {
+    reasons.push(
+      "Durasi bergerak kurang dari konvensi minimum 20 menit (1200 detik) / Moving duration is under conventional 20 minutes (1200s) minimum",
+    );
+  }
+
+  // 4. Evaluasi variasi kecepatan (steady-state test melalui koefisien variasi CV)
+  if (movingWithHr.length >= 2) {
+    const speeds = movingWithHr.map((p) => p.speed!);
+    const meanSpeed = speeds.reduce((a, b) => a + b, 0) / speeds.length;
+    const variance =
+      speeds.reduce((acc, v) => acc + Math.pow(v - meanSpeed, 2), 0) / speeds.length;
+    const speedCv = meanSpeed > 0 ? Math.sqrt(variance) / meanSpeed : 0;
+    if (speedCv > CONVENTIONAL_MAX_SPEED_CV) {
+      reasons.push(
+        "Variasi kecepatan tinggi (CV > 15%), terindikasi non-steady-state / High speed variation (CV > 15%), activity indicates non-steady-state run",
+      );
+    }
+  }
+
+  if (movingWithHr.length < 2) {
+    return {
+      method: "streams",
+      reliability: {
+        reliable: false,
+        reasons: [
+          ...reasons,
+          "Sampel bergerak valid tidak mencukupi (<2) untuk analisis / Insufficient valid moving samples (<2)",
+        ],
+      },
+    };
+  }
+
+  // 5. Bagi menjadi dua paruh berdasarkan waktu bergerak
+  const mid = Math.floor(movingWithHr.length / 2);
+  const firstHalf = movingWithHr.slice(0, mid);
+  const secondHalf = movingWithHr.slice(mid);
+
+  const firstHalfAvgSpeed =
+    firstHalf.reduce((acc, p) => acc + p.speed!, 0) / firstHalf.length;
+  const firstHalfAvgHr =
+    firstHalf.reduce((acc, p) => acc + p.heartRate!, 0) / firstHalf.length;
+  const ef1 = firstHalfAvgHr > 0 ? firstHalfAvgSpeed / firstHalfAvgHr : 0;
+
+  const secondHalfAvgSpeed =
+    secondHalf.reduce((acc, p) => acc + p.speed!, 0) / secondHalf.length;
+  const secondHalfAvgHr =
+    secondHalf.reduce((acc, p) => acc + p.heartRate!, 0) / secondHalf.length;
+  const ef2 = secondHalfAvgHr > 0 ? secondHalfAvgSpeed / secondHalfAvgHr : 0;
+
+  if (ef1 <= 0 || ef2 <= 0) {
+    return {
+      method: "streams",
+      reliability: {
+        reliable: false,
+        reasons: [...reasons, "Nilai Efficiency Factor tidak valid (<= 0)"],
+      },
+    };
+  }
+
+  const decouplingPct = Math.round(((ef1 - ef2) / ef1) * 1000) / 10;
+  const assessment = getDecouplingAssessment(decouplingPct);
+  const reliable = reasons.length === 0;
+
+  return {
+    method: "streams",
+    decouplingPct,
+    assessment,
+    firstHalfEf: Math.round(ef1 * 100000) / 100000,
+    secondHalfEf: Math.round(ef2 * 100000) / 100000,
+    firstHalfAvgHr: Math.round(firstHalfAvgHr * 10) / 10,
+    secondHalfAvgHr: Math.round(secondHalfAvgHr * 10) / 10,
+    firstHalfAvgSpeed: Math.round(firstHalfAvgSpeed * 100) / 100,
+    secondHalfAvgSpeed: Math.round(secondHalfAvgSpeed * 100) / 100,
+    reliability: {
+      reliable,
+      reasons,
+    },
+  };
+}
+
+/**
+ * Menghitung Aerobic Decoupling (Cardiac Drift: Pw:HR / Speed:HR) berbasis SPLITS/LAPS (fallback).
  * Formula: Membandingkan rasio efisiensi paruh pertama (EF1) vs paruh kedua (EF2).
  * EF = Speed (m/s) / Heart Rate (bpm)
- * Decoupling % = ((EF1 - EF2) / EF1) * 100
+ * Decoupling % = ((EF1 - EF2) / EF1) * 100 (positif = cardiac drift)
  */
-export function calculateAerobicDecoupling(splits: ActivitySplitInput[]): AerobicDecouplingResult {
+export function calculateAerobicDecouplingFromSplits(
+  splits: ActivitySplitInput[],
+): AerobicDecouplingResult {
   if (!splits || splits.length < 2) {
-    return {};
+    return {
+      method: "splits",
+      reliability: {
+        reliable: false,
+        reasons: [
+          "Jumlah split valid tidak mencukupi (<2) untuk analisis / Insufficient valid splits (<2)",
+        ],
+      },
+    };
   }
 
   const validSplits = splits.filter(
@@ -113,22 +267,55 @@ export function calculateAerobicDecoupling(splits: ActivitySplitInput[]): Aerobi
       ((s.distanceMeters && s.distanceMeters > 0) || (s.averageSpeed && s.averageSpeed > 0)),
   );
 
+  const reasons: string[] = [];
+
+  const totalDuration = validSplits.reduce((acc, s) => acc + s.durationSeconds!, 0);
+  if (totalDuration < CONVENTIONAL_MIN_MOVING_DURATION_SECONDS) {
+    reasons.push(
+      "Durasi bergerak kurang dari konvensi minimum 20 menit (1200 detik) / Moving duration is under conventional 20 minutes (1200s) minimum",
+    );
+  }
+
+  if (validSplits.length >= 2) {
+    const splitSpeeds = validSplits.map(
+      (s) => s.averageSpeed ?? s.distanceMeters! / s.durationSeconds!,
+    );
+    const meanSpeed = splitSpeeds.reduce((a, b) => a + b, 0) / splitSpeeds.length;
+    const variance =
+      splitSpeeds.reduce((acc, v) => acc + Math.pow(v - meanSpeed, 2), 0) / splitSpeeds.length;
+    const speedCv = meanSpeed > 0 ? Math.sqrt(variance) / meanSpeed : 0;
+    if (speedCv > CONVENTIONAL_MAX_SPEED_CV) {
+      reasons.push(
+        "Variasi kecepatan antar-split tinggi (CV > 15%), terindikasi non-steady-state / High split speed variation (CV > 15%), indicates non-steady-state run",
+      );
+    }
+  }
+
   if (validSplits.length < 2) {
-    return {};
+    return {
+      method: "splits",
+      reliability: {
+        reliable: false,
+        reasons: [
+          ...reasons,
+          "Jumlah split valid tidak mencukupi (<2) untuk analisis / Insufficient valid splits (<2)",
+        ],
+      },
+    };
   }
 
   const mid = Math.floor(validSplits.length / 2);
   const firstHalf = validSplits.slice(0, mid);
   const secondHalf = validSplits.slice(mid);
 
-  const calcHalfEf = (half: ActivitySplitInput[]): number | undefined => {
+  const calcHalfMetrics = (half: ActivitySplitInput[]) => {
     let totalDist = 0;
     let totalTime = 0;
     let totalHrTime = 0;
 
     for (const split of half) {
       const time = split.durationSeconds!;
-      const dist = split.distanceMeters ?? (split.averageSpeed! * time);
+      const dist = split.distanceMeters ?? split.averageSpeed! * time;
       totalDist += dist;
       totalTime += time;
       totalHrTime += split.averageHeartRate! * time;
@@ -137,35 +324,58 @@ export function calculateAerobicDecoupling(splits: ActivitySplitInput[]): Aerobi
     if (totalTime === 0 || totalHrTime === 0) return undefined;
     const avgSpeed = totalDist / totalTime; // m/s
     const avgHr = totalHrTime / totalTime; // bpm
-    return avgSpeed / avgHr;
+    const ef = avgSpeed / avgHr;
+    return { avgSpeed, avgHr, ef };
   };
 
-  const ef1 = calcHalfEf(firstHalf);
-  const ef2 = calcHalfEf(secondHalf);
+  const m1 = calcHalfMetrics(firstHalf);
+  const m2 = calcHalfMetrics(secondHalf);
 
-  if (!ef1 || !ef2 || ef1 <= 0) {
-    return {};
+  if (!m1 || !m2 || m1.ef <= 0 || m2.ef <= 0) {
+    return {
+      method: "splits",
+      reliability: {
+        reliable: false,
+        reasons: [...reasons, "Nilai Efficiency Factor tidak valid (<= 0)"],
+      },
+    };
   }
 
-  const decouplingPct = Math.round(((ef1 - ef2) / ef1) * 1000) / 10;
-
-  let assessment = "";
-  if (decouplingPct < 3.5) {
-    assessment = "Aerobik Sangat Stabil (Decoupling Minimal - Aerobic Base Prima)";
-  } else if (decouplingPct <= 5.0) {
-    assessment = "Aerobik Stabil (Beban Sesuai Kapasitas Aerobik Zona 2)";
-  } else if (decouplingPct <= 8.0) {
-    assessment = "Cardiac Drift Moderat (Mulai Terjadi Kelelahan / Kebutuhan Hidrasi)";
-  } else {
-    assessment = "Cardiac Drift Tinggi (>8% - Intensitas Melebihi Aerobic Base / Kelelahan Signifikan)";
-  }
+  const decouplingPct = Math.round(((m1.ef - m2.ef) / m1.ef) * 1000) / 10;
+  const assessment = getDecouplingAssessment(decouplingPct);
+  const reliable = reasons.length === 0;
 
   return {
+    method: "splits",
     decouplingPct,
     assessment,
-    firstHalfEf: Math.round(ef1 * 100000) / 100000,
-    secondHalfEf: Math.round(ef2 * 100000) / 100000,
+    firstHalfEf: Math.round(m1.ef * 100000) / 100000,
+    secondHalfEf: Math.round(m2.ef * 100000) / 100000,
+    firstHalfAvgHr: Math.round(m1.avgHr * 10) / 10,
+    secondHalfAvgHr: Math.round(m2.avgHr * 10) / 10,
+    firstHalfAvgSpeed: Math.round(m1.avgSpeed * 100) / 100,
+    secondHalfAvgSpeed: Math.round(m2.avgSpeed * 100) / 100,
+    reliability: {
+      reliable,
+      reasons,
+    },
   };
+}
+
+/**
+ * Menghitung Aerobic Decoupling (Cardiac Drift: Pw:HR / Speed:HR) dari input streams atau splits.
+ */
+export function calculateAerobicDecoupling(
+  input: ActivitySplitInput[] | TelemetryPoint[],
+): AerobicDecouplingResult {
+  if (!input || input.length === 0) {
+    return {};
+  }
+  const first = input[0];
+  if ("timeOffsetSeconds" in first || "timestamp" in first) {
+    return calculateAerobicDecouplingFromStream(input as TelemetryPoint[]);
+  }
+  return calculateAerobicDecouplingFromSplits(input as ActivitySplitInput[]);
 }
 
 /**

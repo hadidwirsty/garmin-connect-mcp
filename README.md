@@ -17,7 +17,17 @@ Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.co
    - Memindai riwayat aktivitas lari dan mengidentifikasi rekor terbaik (Best Efforts) untuk jarak 1K, 5K, 10K, Half Marathon, Marathon, dan *Longest Run* dari ringkasan keseluruhan aktivitas (*top-level activity summary*) yang total jaraknya berada dalam toleransi GPS perlombaan.
    - *Batasan*: Algoritma mengevaluasi durasi total sesi lari penuh, bukan kalkulasi *rolling window* atau *split* di dalam aktivitas (misal: 5K tercepat di tengah lari 15K tidak dihitung sebagai rekor 5K). Paginasi otomatis menelusuri riwayat hingga batas `maxActivities` (default: 1000).
 4. **Cardiac Drift / Aerobic Decoupling Analysis**:
-   - Tool `garmin_get_activity_details` secara otomatis menghitung *Aerobic Decoupling* ($Pw:HR$ / $Speed:HR$) dari *split/lap* lari untuk mendeteksi kelelahan kardiovaskular laten atau kecukupan hidrasi.
+   - Menghitung *Aerobic Decoupling* ($Speed:HR$) untuk mendeteksi kelelahan kardiovaskular laten atau kebutuhan hidrasi:
+     - **Metode**: Menggunakan data telemetri stream per-detik dari file FIT (`method: "streams"`) sebagai sumber utama. Sampel dengan kecepatan hampir nol (< 0.5 m/s) dan sampel dengan data HR kosong secara otomatis dieksklusikan. Jika file stream tidak tersedia, sistem beralih ke ringkasan split/lap per kilometer (`method: "splits"`).
+     - **Rumus**:
+       - *Efficiency Factor*: $EF = \frac{\text{Rata-rata Kecepatan (m/s)}}{\text{Rata-rata Denyut Jantung (bpm)}}$
+       - *Decoupling %*: $\text{Decoupling} = \frac{EF_1 - EF_2}{EF_1} \times 100$ (nilai positif mengindikasikan penurunan efisiensi / cardiac drift pada paruh kedua).
+     - **Ambang Konvensi Reliabilitas** (ditulis sebagai konvensi metodologis sports science Joe Friel / TrainingPeaks, bukan fakta mutlak):
+       - `CONVENTIONAL_STOPPED_SPEED_THRESHOLD_MPS = 0.5` m/s: sampel berhenti/jeda (< 0.5 m/s) dieksklusikan dari kalkulasi bergerak.
+       - `CONVENTIONAL_MIN_MOVING_DURATION_SECONDS = 1200` detik (20 menit): durasi bergerak minimal agar respons drift kardiovaskular stabil.
+       - `CONVENTIONAL_MAX_SPEED_CV = 0.15` (15%): koefisien variasi kecepatan maksimal untuk memvalidasi bahwa sesi lari bersifat *steady-state*.
+       - `CONVENTIONAL_MAX_MISSING_HR_RATIO = 0.15` (15%): batas toleransi sampel data HR yang hilang dari total sampel bergerak.
+     - **Blok Reliabilitas & Keterbatasan**: Menyertakan blok `{ reliable: boolean, reasons: string[] }`. Lari yang terlalu pendek (< 20 menit), interval/fartlek (variasi pace tinggi > 15%), atau memiliki banyak *sensor dropout* akan ditandai `reliable: false` beserta alasan spesifiknya.
 5. **Composite Wellness Snapshot**:
    - Tool `garmin_get_daily_wellness_snapshot` menggabungkan *Body Battery*, *Sleep Score & Stages*, *Overnight HRV*, *Daily Stress*, dan *Resting Heart Rate* untuk evaluasi kesiapan harian dalam 1 panggilan efisien.
 6. **FIT Telemetry Ingestion & Adaptive Downsampling**:

@@ -97,11 +97,22 @@ export interface TelemetryStreamResult {
   records: TelemetryPoint[];
 }
 
+export interface DecouplingReliability {
+  reliable: boolean;
+  reasons: string[];
+}
+
 export interface AerobicDecouplingResult {
+  method?: "streams" | "splits";
   decouplingPct?: number;
   assessment?: string;
   firstHalfEf?: number;
   secondHalfEf?: number;
+  firstHalfAvgHr?: number;
+  secondHalfAvgHr?: number;
+  firstHalfAvgSpeed?: number;
+  secondHalfAvgSpeed?: number;
+  reliability?: DecouplingReliability;
 }
 
 export interface ActivityComparisonMetric {
