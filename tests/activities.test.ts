@@ -306,4 +306,30 @@ describe("Activity Tools (TDD)", () => {
       expect(data.truncated).toBe(true);
     });
   });
+
+  describe("garmin_get_activity_details Decoupling Opt-in & Fallback (Commit 6)", () => {
+    it("mode auto harus mencoba stream dan menyertakan fallbackReason bila beralih ke splits", async () => {
+      const mockClient = new MockGarminClient() as unknown as GarminHttpClient;
+      const server = new McpServer({ name: "test-optin", version: "0.1.0" });
+      registerActivityTools(server, mockClient);
+
+      const registered = (
+        server as unknown as {
+          _registeredTools: Record<
+            string,
+            { handler: (args: unknown) => Promise<{ content: Array<{ text: string }> }> }
+          >;
+        }
+      )._registeredTools;
+
+      const res = await registered["garmin_get_activity_details"].handler({
+        activityId: 1001,
+        decouplingMethod: "auto",
+      });
+      const data = JSON.parse(res.content[0].text);
+      expect(data.aerobicDecoupling).toBeDefined();
+      expect(data.aerobicDecoupling.method).toBe("splits");
+      expect(data.aerobicDecoupling.fallbackReason).toContain("Stream telemetri FIT tidak tersedia");
+    });
+  });
 });

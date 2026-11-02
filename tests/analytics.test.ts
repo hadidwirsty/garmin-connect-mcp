@@ -165,6 +165,69 @@ describe("Fit Analytics & Running Science (TDD)", () => {
         ).toBe(true);
       });
 
+      it("harus membagi paruh berdasarkan waktu gerak kumulatif pada interval sampel tidak seragam", () => {
+        // Paruh 1: 60 sampel dengan dt = 10 detik (t = 0..590, total waktu = 600 detik)
+        // Paruh 2: 600 sampel dengan dt = 1 detik (t = 600..1199, total waktu = 600 detik)
+        // Total sampel = 660, total waktu gerak = 1200 detik
+        const stream: TelemetryPoint[] = [];
+        // Paruh 1 (sampling 10s): HR = 140 bpm, speed = 3.0 m/s
+        for (let i = 0; i < 60; i++) {
+          const t = i * 10;
+          stream.push({
+            timestamp: 1700000000000 + t * 1000,
+            timeOffsetSeconds: t,
+            speed: 3.0,
+            heartRate: 140,
+          });
+        }
+        // Paruh 2 (sampling 1s): HR = 154 bpm, speed = 3.0 m/s
+        for (let i = 0; i < 600; i++) {
+          const t = 600 + i;
+          stream.push({
+            timestamp: 1700000000000 + t * 1000,
+            timeOffsetSeconds: t,
+            speed: 3.0,
+            heartRate: 154,
+          });
+        }
+
+        const result = calculateAerobicDecouplingFromStream(stream);
+        expect(result.method).toBe("streams");
+        // Jika dibagi berdasarkan jumlah sampel (660 / 2 = 330), paruh 1 akan tercampur dengan paruh 2.
+        // Dengan pembagian berbasis waktu gerak kumulatif (600s vs 600s):
+        expect(result.firstHalfAvgHr).toBe(140);
+        expect(result.secondHalfAvgHr).toBe(154);
+        expect(result.firstHalfAvgSpeed).toBe(3);
+        expect(result.secondHalfAvgSpeed).toBe(3);
+        // Decoupling = (1 - 140 / 154) * 100 = 9.09% -> 9.1%
+        expect(result.decouplingPct).toBe(9.1);
+        expect(result.reliability?.reliable).toBe(true);
+      });
+
+      it("harus mendukung ambang durasi minimal kustom lewat parameter options", () => {
+        // 600 detik (10 menit, di bawah default 1200s)
+        const stream: TelemetryPoint[] = [];
+        for (let t = 0; t < 600; t++) {
+          stream.push({
+            timestamp: 1700000000000 + t * 1000,
+            timeOffsetSeconds: t,
+            speed: 3.0,
+            heartRate: 150,
+          });
+        }
+
+        // Default: tidak andal karena < 1200s
+        const defaultRes = calculateAerobicDecouplingFromStream(stream);
+        expect(defaultRes.reliability?.reliable).toBe(false);
+
+        // Kustom: minMovingDurationSeconds = 600 -> andal
+        const customRes = calculateAerobicDecouplingFromStream(stream, {
+          minMovingDurationSeconds: 600,
+        });
+        expect(customRes.reliability?.reliable).toBe(true);
+        expect(customRes.reliability?.reasons).toHaveLength(0);
+      });
+
       it("harus menandai data HR hilang (> 15%) sebagai tidak andal", () => {
         // 1200 sampel bergerak: 300 sampel (25%) tanpa data HR (undefined)
         const stream: TelemetryPoint[] = [];

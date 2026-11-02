@@ -64,8 +64,11 @@ export const TOOL_ENDPOINT_REGISTRY: Record<string, MethodPath[]> = {
   // 15. Tool Cari Aktivitas
   garmin_search_activities: [`GET ${GARMIN_ENDPOINTS.ACTIVITIES_SEARCH}`],
 
-  // 16. Tool Detail Aktivitas (Splits + Cardiac Drift)
-  garmin_get_activity_details: [`GET ${GARMIN_ENDPOINTS.ACTIVITY_DETAILS}`],
+  // 16. Tool Detail Aktivitas (Splits + Cardiac Drift / FIT Streams opt-in)
+  garmin_get_activity_details: [
+    `GET ${GARMIN_ENDPOINTS.ACTIVITY_DETAILS}`,
+    `GET ${GARMIN_ENDPOINTS.ACTIVITY_FIT_DOWNLOAD}`,
+  ],
 
   // 17. Tool Workouts Terkait Aktivitas
   garmin_get_activity_workouts: [`GET ${GARMIN_ENDPOINTS.ACTIVITY_WORKOUTS}`],

@@ -268,12 +268,19 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Get Activity Details",
       description:
-        "Ambil detail ringkasan aktivitas spesifik: splits summary per kilometer, elevasi, average pace, cadence, heart rate, serta analisis Cardiac Drift / Aerobic Decoupling (Pw:HR / Speed:HR).",
+        "Ambil detail ringkasan aktivitas spesifik: splits summary per kilometer, elevasi, average pace, cadence, heart rate, serta analisis Cardiac Drift / Aerobic Decoupling (Pw:HR / Speed:HR). Perhatian: mode 'streams' atau 'auto' mengunduh dan mengurai file biner .FIT asli Garmin (membutuhkan request API tambahan).",
       inputSchema: {
         activityId: z.number().int().positive().describe("Garmin Activity ID unik."),
+        decouplingMethod: z
+          .enum(["splits", "streams", "auto"])
+          .optional()
+          .default("splits")
+          .describe(
+            "Metode kalkulasi Aerobic Decoupling: 'splits' (default, cepat, menggunakan data split/lap ringkasan tanpa request tambahan), 'streams' (mengunduh payload biner .FIT dan menghitung dari telemetri per-detik, membutuhkan 1 request tambahan), atau 'auto' (mencoba 'streams' lebih dulu, beralih ke 'splits' jika file FIT tidak tersedia atau tidak mencukupi dengan menyertakan fallbackReason).",
+          ),
       },
     },
-    async ({ activityId }) => {
+    async ({ activityId, decouplingMethod = "splits" }) => {
       const res = await client.getActivityDetails(activityId);
       if (isApiError(res)) return errorResult(res.message);
 
@@ -281,27 +288,48 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
       const splitsInput = extractActivitySplits(data);
 
       let decoupling: AerobicDecouplingResult | undefined;
-      // 1. Coba hitung decoupling berbasis stream (.FIT) terlebih dahulu
-      try {
-        const fitRes = await client.downloadActivityFit(activityId);
-        if (!isApiError(fitRes) && fitRes.data && fitRes.data.byteLength >= 14) {
-          const parsed = FitTelemetryParser.parse(fitRes.data);
-          if (parsed.records && parsed.records.length >= 2) {
-            decoupling = calculateAerobicDecouplingFromStream(parsed.records);
-          }
-        }
-      } catch {
-        // Fallback jika unduh/parsing FIT gagal
-      }
 
-      // 2. Fallback berbasis splits jika stream tidak tersedia atau tidak menghasilkan kalkulasi
-      if (!decoupling || decoupling.decouplingPct === undefined) {
+      if (decouplingMethod === "streams" || decouplingMethod === "auto") {
+        try {
+          const fitRes = await client.downloadActivityFit(activityId);
+          if (!isApiError(fitRes) && fitRes.data && fitRes.data.byteLength >= 14) {
+            const parsed = FitTelemetryParser.parse(fitRes.data);
+            if (parsed.records && parsed.records.length >= 2) {
+              decoupling = calculateAerobicDecouplingFromStream(parsed.records);
+            }
+          }
+        } catch {
+          // Fallback jika unduh/parsing FIT gagal
+        }
+
+        if (decouplingMethod === "auto" && (!decoupling || decoupling.decouplingPct === undefined)) {
+          if (splitsInput.length >= 2) {
+            decoupling = calculateAerobicDecouplingFromSplits(splitsInput);
+            decoupling.fallbackReason =
+              "Stream telemetri FIT tidak tersedia atau tidak mencukupi, beralih ke analisis splits / FIT telemetry stream unavailable, fell back to splits";
+          }
+        } else if (
+          decouplingMethod === "streams" &&
+          (!decoupling || decoupling.decouplingPct === undefined)
+        ) {
+          decoupling = {
+            method: "streams",
+            reliability: {
+              reliable: false,
+              reasons: [
+                "Gagal mengunduh atau mengurai telemetri FIT stream untuk aktivitas ini / Failed to download or parse FIT stream for this activity",
+              ],
+            },
+          };
+        }
+      } else {
+        // decouplingMethod === "splits" (default)
         if (splitsInput.length >= 2) {
           decoupling = calculateAerobicDecouplingFromSplits(splitsInput);
         }
       }
 
-      if (decoupling && decoupling.decouplingPct !== undefined) {
+      if (decoupling) {
         data["aerobicDecoupling"] = decoupling;
       }
 

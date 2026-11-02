@@ -1,7 +1,7 @@
 /**
  * Parser file biner .FIT (Flexible and Interoperable Data Transfer) untuk Garmin Running.
  * Mengekstrak rekaman telemetri per-detik (detak jantung, cadence, Garmin Running Power, GPS, elevasi)
- * dan metrik biometrik tingkat lanjut seperti sub-integer VO2 Max (message 140 max_met_data).
+ * dan metrik biometrik tingkat lanjut seperti sub-integer VO2 Max (pesan global 140).
  */
 
 import { Buffer } from "node:buffer";
@@ -223,12 +223,10 @@ export class FitTelemetryParser {
               });
             }
           } else if (def.globalMsgNum === 140) {
-            // Global message 140: "max_met_data" (Sub-Integer VO2 Max)
+            // Pesan global 140 (Sub-Integer VO2 Max)
             // Field 7 = "vo2_max" (uint16 / uint32, berskala 65536, dikalikan 3.5 METs).
-            // ASAL-USUL: Nama "max_met_data", penomoran field 7, dan rumus konversi skala ((raw * 3.5) / 65536)
-            // sepenuhnya bersumber dari pengetahuan komunitas reverse-engineering Garmin FIT (seperti proyek open-source
-            // GoldenCheetah, Fitparse, dan forum pengembang endurance), BUKAN dari dokumen profil SDK resmi Garmin/ANT
-            // (karena message 140 merupakan struktur internal proprietary Garmin yang tidak dipublikasikan pada profil SDK resmi).
+            // ASAL-USUL: Pesan 140 tidak terdokumentasi di SDK publik; rumus skala ((raw * 3.5) / 65536)
+            // berasal dari pengetahuan komunitas yang tidak ditautkan ke sumber spesifik; tidak diverifikasi.
             for (const field of def.fields) {
               if (offset + field.size > endOffset) break;
 

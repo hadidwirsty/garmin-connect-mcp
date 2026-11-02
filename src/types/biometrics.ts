@@ -113,6 +113,7 @@ export interface AerobicDecouplingResult {
   firstHalfAvgSpeed?: number;
   secondHalfAvgSpeed?: number;
   reliability?: DecouplingReliability;
+  fallbackReason?: string;
 }
 
 export interface ActivityComparisonMetric {

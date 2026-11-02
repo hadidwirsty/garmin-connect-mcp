@@ -187,7 +187,7 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
         minElevationGainM: 150,
         maxElevationGainM: 600,
       },
-      garmin_get_activity_details: { activityId: 12345 },
+      garmin_get_activity_details: { activityId: 12345, decouplingMethod: "streams" },
       garmin_get_activity_workouts: { activityId: 12345 },
       garmin_compare_activities: { activityIdA: 12345, activityIdB: 67890 },
       garmin_get_personal_records: { limit: 10 },
@@ -291,6 +291,20 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
           )}]`,
         ).toEqual([...expectedMethodPaths].sort());
 
+        // Penegakan kesetaraan dua arah (two-way equality):
+        // Setiap pemanggilan HTTP aktual WAJIB cocok dengan salah satu template di registry (tidak boleh ada panggilan liar/ekstra yang tidak tercatat)
+        for (const call of recordedCalls) {
+          const matchesAnyExpected = expectedMethodPaths.some((expectedTemplate) => {
+            const [method, routeTpl] = expectedTemplate.split(" ");
+            const regex = routeTemplateToRegex(routeTpl);
+            return call.method === method && regex.test(call.pathname);
+          });
+          expect(
+            matchesAnyExpected,
+            `Panggilan HTTP tak terdaftar untuk tool "${toolName}": ${call.method} ${call.pathname} tidak ada di registry!`,
+          ).toBe(true);
+        }
+
         // Verifikasi nama query dan konversi satuan untuk garmin_search_activities
         if (toolName === "garmin_search_activities") {
           const call = recordedCalls[0];
@@ -313,6 +327,47 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
           expect(call.searchParams.get("maxElevation")).toBe("600"); // 600 m
         }
       }
+    });
+
+    it("garmin_get_activity_details mode default (splits) hanya memanggil ACTIVITY_DETAILS dan tidak memanggil unduh FIT", async () => {
+      const recordedCalls: string[] = [];
+      const mockFetch = async (url: string | URL | Request) => {
+        const parsed = new URL(url.toString());
+        recordedCalls.push(parsed.pathname);
+        return new Response(JSON.stringify({}), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      };
+
+      const client = new GarminHttpClient({
+        fetchFn: mockFetch as unknown as typeof fetch,
+        isSandbox: false,
+        baseUrl: "https://personal.connectapi.garmin.com",
+        authManager: {
+          getAccessToken: async () => "dummy_token",
+          invalidateToken: () => {},
+        } as unknown as GarminHttpClient["authManager"],
+      });
+
+      const server = new McpServer({ name: "default-test", version: "0.1.0" });
+      registerActivityTools(server, client);
+
+      const registered = (
+        server as unknown as {
+          _registeredTools: Record<
+            string,
+            { handler: (args: Record<string, unknown>) => Promise<unknown> }
+          >;
+        }
+      )._registeredTools;
+
+      // Panggil tanpa decouplingMethod (default "splits")
+      await registered["garmin_get_activity_details"].handler({ activityId: 99999 });
+
+      expect(recordedCalls).toHaveLength(1);
+      expect(recordedCalls[0]).toBe("/activity-service/activity/99999");
+      expect(recordedCalls.some((p) => p.includes("/files/activity/"))).toBe(false);
     });
   });
 });
