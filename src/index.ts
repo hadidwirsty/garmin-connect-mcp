@@ -19,7 +19,7 @@ import { registerWellnessTools } from "./tools/wellness.js";
 
 const server = new McpServer({
   name: "garmin-connect-mcp",
-  version: "0.1.0",
+  version: "0.2.0",
 });
 
 // Daftarkan seluruh kelompok tools MCP

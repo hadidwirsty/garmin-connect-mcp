@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   CONVENTIONAL_MAX_MISSING_HR_RATIO,
+  CONVENTIONAL_MAX_SAMPLE_GAP_SECONDS,
   CONVENTIONAL_MAX_SPEED_CV,
   CONVENTIONAL_MIN_MOVING_DURATION_SECONDS,
   CONVENTIONAL_STOPPED_SPEED_THRESHOLD_MPS,
@@ -142,6 +143,100 @@ describe("Fit Analytics & Running Science (TDD)", () => {
         expect(result.firstHalfAvgSpeed).toBe(3);
         expect(result.firstHalfAvgHr).toBe(150);
         expect(result.reliability?.reliable).toBe(true);
+      });
+
+      it("harus menangani celah rekaman (auto-pause 5 menit di tengah) tanpa menghitung jeda dan menghasilkan decoupling identik", () => {
+        // Run Kontinu: 1200 detik konstan (speed 3.0 m/s, HR 150 bpm)
+        const continuousStream: TelemetryPoint[] = [];
+        for (let t = 0; t < 1200; t++) {
+          continuousStream.push({
+            timestamp: 1700000000000 + t * 1000,
+            timeOffsetSeconds: t,
+            speed: 3.0,
+            heartRate: 150,
+          });
+        }
+
+        // Run dengan Jeda (Auto-pause 5 menit di tengah):
+        // 600 sampel pertama (t = 0..599s)
+        // Celah rekaman 300 detik (5 menit) di mana jam dijeda / auto-pause (tidak ada sampel)
+        // 600 sampel kedua (t = 900..1499s)
+        // Total titik sampel bergerak = 1200 titik
+        const pausedStream: TelemetryPoint[] = [];
+        for (let i = 0; i < 600; i++) {
+          pausedStream.push({
+            timestamp: 1700000000000 + i * 1000,
+            timeOffsetSeconds: i,
+            speed: 3.0,
+            heartRate: 150,
+          });
+        }
+        for (let i = 0; i < 600; i++) {
+          const t = 600 + 300 + i; // Timestamp melompat 300 detik (5 menit)
+          pausedStream.push({
+            timestamp: 1700000000000 + t * 1000,
+            timeOffsetSeconds: t,
+            speed: 3.0,
+            heartRate: 150,
+          });
+        }
+
+        const continuousRes = calculateAerobicDecouplingFromStream(continuousStream);
+        const pausedRes = calculateAerobicDecouplingFromStream(pausedStream);
+
+        // 1. Durasi bergerak total pada lari berjeda TIDAK menghitung jeda 5 menit (keduanya 1200 detik)
+        expect(continuousRes.movingDurationSeconds).toBe(1200);
+        expect(pausedRes.movingDurationSeconds).toBe(1200);
+
+        // 2. Decoupling % harus identik dengan lari tanpa jeda (0%)
+        expect(pausedRes.decouplingPct).toBe(continuousRes.decouplingPct);
+        expect(pausedRes.decouplingPct).toBe(0);
+
+        // 3. Metrik rata-rata per paruh harus identik
+        expect(pausedRes.firstHalfAvgSpeed).toBe(continuousRes.firstHalfAvgSpeed);
+        expect(pausedRes.secondHalfAvgSpeed).toBe(continuousRes.secondHalfAvgSpeed);
+        expect(pausedRes.firstHalfAvgHr).toBe(continuousRes.firstHalfAvgHr);
+        expect(pausedRes.secondHalfAvgHr).toBe(continuousRes.secondHalfAvgHr);
+        expect(pausedRes.reliability?.reliable).toBe(true);
+      });
+
+      it("harus menghasilkan decoupling identik pada lari cardiac drift dengan jeda 5 menit di tengah", () => {
+        // HR naik secara linier dari 130 ke 190 selama 1200 detik bergerak
+        const continuousStream: TelemetryPoint[] = [];
+        for (let t = 0; t < 1200; t++) {
+          continuousStream.push({
+            timestamp: 1700000000000 + t * 1000,
+            timeOffsetSeconds: t,
+            speed: 3.0,
+            heartRate: 130 + 0.05 * t,
+          });
+        }
+
+        const pausedStream: TelemetryPoint[] = [];
+        for (let i = 0; i < 600; i++) {
+          pausedStream.push({
+            timestamp: 1700000000000 + i * 1000,
+            timeOffsetSeconds: i,
+            speed: 3.0,
+            heartRate: 130 + 0.05 * i,
+          });
+        }
+        for (let i = 0; i < 600; i++) {
+          const t = 600 + 300 + i; // Jeda 300 detik
+          pausedStream.push({
+            timestamp: 1700000000000 + t * 1000,
+            timeOffsetSeconds: t,
+            speed: 3.0,
+            heartRate: 130 + 0.05 * (600 + i), // Nilai fisiologis HR pada detik bergerak ke-(600+i)
+          });
+        }
+
+        const continuousRes = calculateAerobicDecouplingFromStream(continuousStream);
+        const pausedRes = calculateAerobicDecouplingFromStream(pausedStream);
+
+        expect(pausedRes.movingDurationSeconds).toBe(1200);
+        expect(pausedRes.decouplingPct).toBe(continuousRes.decouplingPct);
+        expect(pausedRes.decouplingPct).toBe(17.1);
       });
 
       it("harus menandai lari pendek (< 20 menit) sebagai tidak andal", () => {

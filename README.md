@@ -27,6 +27,7 @@ Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.co
        - `CONVENTIONAL_MIN_MOVING_DURATION_SECONDS = 1200` detik (20 menit): durasi bergerak minimal agar respons drift kardiovaskular stabil.
        - `CONVENTIONAL_MAX_SPEED_CV = 0.15` (15%): koefisien variasi kecepatan maksimal untuk memvalidasi bahwa sesi lari bersifat *steady-state*.
        - `CONVENTIONAL_MAX_MISSING_HR_RATIO = 0.15` (15%): batas toleransi sampel data HR yang hilang dari total sampel bergerak.
+       - `CONVENTIONAL_MAX_SAMPLE_GAP_SECONDS = 15` detik: jika terdapat selisih waktu antar-sampel melebihi konvensi ini (misal karena *auto-pause* atau stopwatch dijeda), durasi jeda tersebut secara otomatis tidak dihitung sebagai waktu gerak (dibatasi ke 1 detik) agar tidak mendistorsi rasio efisiensi.
      - **Blok Reliabilitas & Keterbatasan**: Menyertakan blok `{ reliable: boolean, reasons: string[] }`. Lari yang terlalu pendek (< 20 menit), interval/fartlek (variasi pace tinggi > 15%), atau memiliki banyak *sensor dropout* akan ditandai `reliable: false` beserta alasan spesifiknya.
      - **Keterbatasan & Asumsi Fisiologis**: Model decoupling mengasumsikan lari pada intensitas aerobik stabil di medan datar. Kecepatan lari **tidak disesuaikan terhadap kemiringan** (*Grade-Adjusted Pace* / GAP tidak diterapkan), sehingga medan menanjak akan mendistorsi *Efficiency Factor*. Selain itu, faktor eksternal seperti suhu udara panas (*thermal drift*), dehidrasi (penurunan *stroke volume*), dan intensitas di atas ambang laktat dapat memicu lonjakan drift kardiovaskular terlepas dari kapasitas aerobik dasar pelari.
 5. **Composite Wellness Snapshot**:
@@ -68,6 +69,9 @@ Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.co
 | | `garmin_get_activity_streams` | **Unduh file FIT biner**, ekstrak telemetri per-detik dan **Sub-Integer VO2 Max** (belum terverifikasi terhadap FIT SDK resmi) (`activityId`, `sampling`: `1s`\|`5s`\|`10s`\|`split`). |
 | **Running Science** | `garmin_compare_activities` | **Komparasi Head-to-Head** 2 sesi lari (pace delta, HR delta, EF, elevation) (`activityIdA`, `activityIdB`). |
 | | `garmin_get_personal_records` | **Deteksi Rekor Pribadi (PRs)** untuk 1K, 5K, 10K, HM, FM, dan Longest Run dari ringkasan total aktivitas dengan paginasi riwayat otomatis (`maxActivities`, `limit`). |
+
+> [!NOTE]
+> **Catatan Latensi & Chunking**: Permintaan dengan rentang tanggal panjang yang melebihi batas endpoint resmi Garmin (misal: *steps* > 28 hari, *sleep* > 31 hari, *stress* > 28 hari, *daily summaries* > 365 hari) secara otomatis dipecah menjadi $N$ request berurutan (*sequential requests*), sehingga total waktu respons akan meningkat proporsional terhadap jumlah pecahan rentang tersebut.
 
 ---
 

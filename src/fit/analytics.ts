@@ -24,6 +24,7 @@ export const CONVENTIONAL_STOPPED_SPEED_THRESHOLD_MPS = 0.5; // Kecepatan di baw
 export const CONVENTIONAL_MIN_MOVING_DURATION_SECONDS = 1200; // Minimal 20 menit (1200 detik) durasi bergerak untuk drift yang stabil
 export const CONVENTIONAL_MAX_SPEED_CV = 0.15; // Maksimal 15% koefisien variasi kecepatan (CV = stdDev / mean) untuk steady-state run
 export const CONVENTIONAL_MAX_MISSING_HR_RATIO = 0.15; // Maksimal 15% proporsi sampel bergerak tanpa data HR sebelum dianggap tidak andal
+export const CONVENTIONAL_MAX_SAMPLE_GAP_SECONDS = 15; // Ambang toleransi celah rekaman/jeda (auto-pause); selisih waktu di atas ini dibatasi ke 1 detik
 
 function getDecouplingAssessment(decouplingPct: number): string {
   if (decouplingPct < 3.5) {
@@ -136,6 +137,12 @@ export interface DecouplingStreamOptions {
    * Ambang kecepatan (m/s) di bawah mana pelari dianggap berhenti/jeda (default: CONVENTIONAL_STOPPED_SPEED_THRESHOLD_MPS = 0.5).
    */
   stoppedSpeedThresholdMps?: number;
+  /**
+   * Ambang batas celah rekaman / jeda (auto-pause) maksimal dalam detik (default: CONVENTIONAL_MAX_SAMPLE_GAP_SECONDS = 15).
+   * Ditulis sebagai konvensi metodologi endurance sports science.
+   * Jika selisih waktu antar-sampel melebihi konvensi ini, durasi jeda tidak dihitung sebagai waktu gerak (delta waktu dibatasi ke 1 detik).
+   */
+  maxSampleGapSeconds?: number;
 }
 
 /**
@@ -200,20 +207,27 @@ export function calculateAerobicDecouplingFromStream(
   }
 
   // 3. Hitung interval durasi tiap sampel (dt) untuk pembagian waktu bergerak kumulatif
+  const maxSampleGap =
+    options.maxSampleGapSeconds ?? CONVENTIONAL_MAX_SAMPLE_GAP_SECONDS;
   const dtList: number[] = [];
   for (let i = 0; i < movingWithHr.length; i++) {
     const cur = movingWithHr[i];
-    let dt = 1;
+    let rawDt = 1;
     if (i < movingWithHr.length - 1) {
       const next = movingWithHr[i + 1];
       if (next.timeOffsetSeconds !== undefined && cur.timeOffsetSeconds !== undefined) {
-        dt = Math.max(1, next.timeOffsetSeconds - cur.timeOffsetSeconds);
+        rawDt = Math.max(1, next.timeOffsetSeconds - cur.timeOffsetSeconds);
       } else if (next.timestamp && cur.timestamp) {
-        dt = Math.max(1, Math.round((next.timestamp - cur.timestamp) / 1000));
+        rawDt = Math.max(1, Math.round((next.timestamp - cur.timestamp) / 1000));
       }
     } else if (i > 0) {
-      dt = dtList[i - 1]; // titik terakhir memakai interval sebelumnya
+      rawDt = dtList[i - 1]; // titik terakhir memakai interval sebelumnya
     }
+
+    // Tangani celah rekaman (mis. auto-pause atau jam tangan dijeda):
+    // Jika selisih waktu antar-sampel melebihi konvensi (CONVENTIONAL_MAX_SAMPLE_GAP_SECONDS = 15 detik),
+    // waktu jeda tersebut tidak dihitung sebagai waktu gerak (dibatasi ke 1 detik sebagai unit waktu sampel titik berjalan).
+    const dt = rawDt > maxSampleGap ? 1 : rawDt;
     dtList.push(dt);
   }
 
@@ -308,6 +322,7 @@ export function calculateAerobicDecouplingFromStream(
     secondHalfAvgHr: Math.round(secondHalfAvgHr * 10) / 10,
     firstHalfAvgSpeed: Math.round(firstHalfAvgSpeed * 100) / 100,
     secondHalfAvgSpeed: Math.round(secondHalfAvgSpeed * 100) / 100,
+    movingDurationSeconds: Math.round(totalMovingSeconds),
     reliability: {
       reliable,
       reasons,
@@ -439,6 +454,7 @@ export function calculateAerobicDecouplingFromSplits(
     secondHalfAvgHr: Math.round(m2.avgHr * 10) / 10,
     firstHalfAvgSpeed: Math.round(m1.avgSpeed * 100) / 100,
     secondHalfAvgSpeed: Math.round(m2.avgSpeed * 100) / 100,
+    movingDurationSeconds: Math.round(totalDuration),
     reliability: {
       reliable,
       reasons,

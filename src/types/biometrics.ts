@@ -112,6 +112,7 @@ export interface AerobicDecouplingResult {
   secondHalfAvgHr?: number;
   firstHalfAvgSpeed?: number;
   secondHalfAvgSpeed?: number;
+  movingDurationSeconds?: number;
   reliability?: DecouplingReliability;
   fallbackReason?: string;
 }
