@@ -379,6 +379,7 @@ describe("GarminHttpClient (TDD)", () => {
         authManager: mockAuthManager,
         fetchFn: mockFetch as unknown as typeof fetch,
         isSandbox: false,
+        retryBackoffMs: 1,
       });
 
       const res = await client.getDailySummary("2026-10-25");
@@ -388,6 +389,204 @@ describe("GarminHttpClient (TDD)", () => {
         expect(res.message).toContain("Koneksi jaringan ke server Garmin gagal");
         expect(res.message).not.toContain(sentinelBearerToken);
       }
+    });
+  });
+
+  describe("Commit 7: Data Request Reliability, Timeouts & Retry Policy", () => {
+    const sentinelApiKey = "SENTINEL_SECRET_API_KEY_987654321";
+    const sentinelBearerToken = "SENTINEL_BEARER_TOKEN_ABCDEF123456";
+
+    it("harus memetakan timeout eksplisit ke NETWORK_ERROR dan menyensor kredensial", async () => {
+      const mockAuthManager = {
+        getAccessToken: vi.fn().mockResolvedValue(sentinelBearerToken),
+        invalidateToken: vi.fn(),
+        getApiKey: () => sentinelApiKey,
+      } as unknown as GarminAuthManager;
+
+      // Mock fetch melempar DOMException TimeoutError
+      const timeoutErr = new Error("The operation was aborted due to timeout");
+      timeoutErr.name = "TimeoutError";
+      const mockFetch = vi.fn().mockRejectedValue(timeoutErr);
+
+      const client = new GarminHttpClient({
+        authManager: mockAuthManager,
+        fetchFn: mockFetch as unknown as typeof fetch,
+        isSandbox: false,
+        timeoutMs: 1000,
+        retryBackoffMs: 1,
+      });
+
+      const res = await client.getDailySummary("2026-10-25");
+      expect("error" in res && res.error).toBe(true);
+      if ("error" in res) {
+        expect(res.errorCode).toBe("NETWORK_ERROR");
+        expect(res.message).toContain("waktu habis (timeout setelah 1000ms)");
+        expect(res.message).not.toContain(sentinelBearerToken);
+        expect(res.message).not.toContain(sentinelApiKey);
+      }
+      // Memastikan dilakukan retry satu kali (total 2 panggilan)
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("harus berhasil jika percobaan pertama gagal (HTTP 502/503/504) tetapi retry berhasil", async () => {
+      const mockAuthManager = {
+        getAccessToken: vi.fn().mockResolvedValue(sentinelBearerToken),
+        invalidateToken: vi.fn(),
+        getApiKey: () => sentinelApiKey,
+      } as unknown as GarminAuthManager;
+
+      const mockFetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 504,
+          statusText: "Gateway Timeout",
+          text: async () => "Gateway Timeout",
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          headers: new Headers({ "content-type": "application/json" }),
+          json: async () => ({ calendarDate: "2026-10-25", totalSteps: 10500 }),
+        });
+
+      const client = new GarminHttpClient({
+        authManager: mockAuthManager,
+        fetchFn: mockFetch as unknown as typeof fetch,
+        isSandbox: false,
+        retryBackoffMs: 1,
+      });
+
+      const res = await client.getDailySummary("2026-10-25");
+      expect("data" in res).toBe(true);
+      if ("data" in res) {
+        expect(res.data.totalSteps).toBe(10500);
+      }
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("harus berhasil jika percobaan pertama gagal NETWORK_ERROR tetapi retry berhasil", async () => {
+      const mockAuthManager = {
+        getAccessToken: vi.fn().mockResolvedValue(sentinelBearerToken),
+        invalidateToken: vi.fn(),
+        getApiKey: () => sentinelApiKey,
+      } as unknown as GarminAuthManager;
+
+      const mockFetch = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("socket hang up"))
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          headers: new Headers({ "content-type": "application/json" }),
+          json: async () => ({ calendarDate: "2026-10-25", totalSteps: 10500 }),
+        });
+
+      const client = new GarminHttpClient({
+        authManager: mockAuthManager,
+        fetchFn: mockFetch as unknown as typeof fetch,
+        isSandbox: false,
+        retryBackoffMs: 1,
+      });
+
+      const res = await client.getDailySummary("2026-10-25");
+      expect("data" in res).toBe(true);
+      if ("data" in res) {
+        expect(res.data.totalSteps).toBe(10500);
+      }
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("harus mengembalikan error jika percobaan pertama dan kedua sama-sama gagal (retry gagal dua kali)", async () => {
+      const mockAuthManager = {
+        getAccessToken: vi.fn().mockResolvedValue(sentinelBearerToken),
+        invalidateToken: vi.fn(),
+        getApiKey: () => sentinelApiKey,
+      } as unknown as GarminAuthManager;
+
+      const mockFetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 503,
+        statusText: "Service Unavailable",
+        text: async () => "Service Unavailable",
+      });
+
+      const client = new GarminHttpClient({
+        authManager: mockAuthManager,
+        fetchFn: mockFetch as unknown as typeof fetch,
+        isSandbox: false,
+        retryBackoffMs: 1,
+      });
+
+      const res = await client.getDailySummary("2026-10-25");
+      expect("error" in res && res.error).toBe(true);
+      if ("error" in res) {
+        expect(res.errorCode).toBe("UPSTREAM_ERROR");
+        expect(res.statusCode).toBe(503);
+      }
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("TIDAK boleh me-retry jika menerima HTTP 400 (Bad Request)", async () => {
+      const mockAuthManager = {
+        getAccessToken: vi.fn().mockResolvedValue(sentinelBearerToken),
+        invalidateToken: vi.fn(),
+        getApiKey: () => sentinelApiKey,
+      } as unknown as GarminAuthManager;
+
+      const mockFetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 400,
+        statusText: "Bad Request",
+        text: async () => "Parameter error",
+      });
+
+      const client = new GarminHttpClient({
+        authManager: mockAuthManager,
+        fetchFn: mockFetch as unknown as typeof fetch,
+        isSandbox: false,
+        retryBackoffMs: 1,
+      });
+
+      const res = await client.getDailySummary("2026-10-25");
+      expect("error" in res && res.error).toBe(true);
+      if ("error" in res) {
+        expect(res.errorCode).toBe("BAD_REQUEST");
+        expect(res.statusCode).toBe(400);
+      }
+      // Dipanggil HANYA 1 kali (tidak ada retry untuk 400)
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("TIDAK boleh me-retry GET data untuk HTTP 401 (hanya refresh token 1x tanpa network retry)", async () => {
+      const mockAuthManager = {
+        getAccessToken: vi.fn().mockResolvedValue(sentinelBearerToken),
+        invalidateToken: vi.fn(),
+        getApiKey: () => sentinelApiKey,
+      } as unknown as GarminAuthManager;
+
+      const mockFetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 401,
+        statusText: "Unauthorized",
+        text: async () => "Unauthorized",
+      });
+
+      const client = new GarminHttpClient({
+        authManager: mockAuthManager,
+        fetchFn: mockFetch as unknown as typeof fetch,
+        isSandbox: false,
+        retryBackoffMs: 1,
+      });
+
+      const res = await client.getDailySummary("2026-10-25");
+      expect("error" in res && res.error).toBe(true);
+      if ("error" in res) {
+        expect(res.errorCode).toBe("AUTH_TOKEN_REJECTED");
+        expect(res.statusCode).toBe(401);
+      }
+      // Dipanggil 2 kali (panggilan pertama 401, refresh token, panggilan kedua setelah refresh 401; TIDAK ADA retry ke-3)
+      expect(mockFetch).toHaveBeenCalledTimes(2);
     });
   });
 });

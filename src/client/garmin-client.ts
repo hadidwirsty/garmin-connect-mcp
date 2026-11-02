@@ -43,6 +43,10 @@ import type {
 } from "../types/garmin-api.js";
 import type { ApiResult, GarminErrorCode } from "../types/mcp.js";
 
+export const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
+export const DEFAULT_RETRY_BACKOFF_MS = 300;
+export const RETRYABLE_HTTP_STATUSES = new Set([502, 503, 504]);
+
 export interface SearchActivitiesParams {
   start?: number;
   limit?: number;
@@ -72,14 +76,18 @@ export interface GarminClientOptions {
   fetchFn?: typeof fetch;
   isSandbox?: boolean;
   cacheFilePath?: string;
+  timeoutMs?: number;
+  retryBackoffMs?: number;
 }
 
 export class GarminHttpClient {
   private baseUrl: string;
-  private authManager: GarminAuthManager;
+  public authManager: GarminAuthManager;
   private fetchFn: typeof fetch;
   private isSandbox: boolean;
   private mockClient: MockGarminClient;
+  private timeoutMs: number;
+  private retryBackoffMs: number;
 
   constructor(options: GarminClientOptions = {}) {
     this.baseUrl = options.baseUrl ?? config.baseUrl;
@@ -89,6 +97,8 @@ export class GarminHttpClient {
     this.fetchFn = options.fetchFn ?? globalThis.fetch;
     this.isSandbox = options.isSandbox ?? config.isSandbox;
     this.mockClient = new MockGarminClient();
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    this.retryBackoffMs = options.retryBackoffMs ?? DEFAULT_RETRY_BACKOFF_MS;
   }
 
   private async request<T>(
@@ -118,7 +128,7 @@ export class GarminHttpClient {
       }
     }
 
-    const executeFetch = async (token: string) => {
+    const executeFetchSingle = async (token: string, signal: AbortSignal) => {
       const headers: Record<string, string> = {
         Authorization: `Bearer ${token}`,
       };
@@ -128,6 +138,7 @@ export class GarminHttpClient {
       return this.fetchFn(url.toString(), {
         method: "GET",
         headers,
+        signal,
       });
     };
 
@@ -162,23 +173,55 @@ export class GarminHttpClient {
       };
     }
 
-    let response: Response;
+    let response: Response | undefined;
+    let lastNetErr: unknown;
+
+    // 1. Percobaan pertama pemanggilan data dengan timeout eksplisit (AbortSignal)
     try {
-      response = await executeFetch(token);
+      response = await executeFetchSingle(token, AbortSignal.timeout(this.timeoutMs));
     } catch (netErr: unknown) {
-      const msg = netErr instanceof Error ? netErr.message : String(netErr);
+      lastNetErr = netErr;
+    }
+
+    // 2. Evaluasi apakah perlu retry SATU kali:
+    // Retry HANYA jika terjadi NETWORK_ERROR / timeout ATAU status HTTP 502, 503, 504.
+    // JANGAN retry untuk 400, 401, 403, atau 429.
+    const shouldRetry =
+      lastNetErr !== undefined ||
+      (response !== undefined && RETRYABLE_HTTP_STATUSES.has(response.status));
+
+    if (shouldRetry) {
+      await new Promise((resolve) => setTimeout(resolve, this.retryBackoffMs));
+      try {
+        response = await executeFetchSingle(token, AbortSignal.timeout(this.timeoutMs));
+        lastNetErr = undefined;
+      } catch (retryErr: unknown) {
+        lastNetErr = retryErr;
+        response = undefined;
+      }
+    }
+
+    // Jika terjadi kegagalan jaringan atau timeout setelah retry
+    if (lastNetErr !== undefined || response === undefined) {
+      const isTimeout =
+        (lastNetErr instanceof Error &&
+          (lastNetErr.name === "TimeoutError" || lastNetErr.name === "AbortError")) ||
+        String(lastNetErr).toLowerCase().includes("timeout") ||
+        String(lastNetErr).toLowerCase().includes("abort");
+
+      const rawMsg = lastNetErr instanceof Error ? lastNetErr.message : String(lastNetErr);
+      const errorDetail = isTimeout
+        ? `Permintaan ke server Garmin waktu habis (timeout setelah ${this.timeoutMs}ms) / Request to Garmin server timed out after ${this.timeoutMs}ms`
+        : `Koneksi jaringan ke server Garmin gagal: ${rawMsg} / Network connection to Garmin server failed: ${rawMsg}`;
+
       return {
         error: true,
         errorCode: "NETWORK_ERROR",
-        message: sanitizeMessage(
-          `Koneksi jaringan ke server Garmin gagal: ${msg} / Network connection to Garmin server failed: ${msg}`,
-          token,
-          this.authManager.getApiKey?.(),
-        ),
+        message: sanitizeMessage(errorDetail, token, this.authManager.getApiKey?.()),
       };
     }
 
-    // Tangani token kedaluwarsa (401) dengan retry sekali
+    // Tangani token kedaluwarsa (401) dengan refresh dan retry satu kali
     if (response.status === 401) {
       this.authManager.invalidateToken();
       try {
@@ -208,7 +251,7 @@ export class GarminHttpClient {
       }
 
       try {
-        response = await executeFetch(token);
+        response = await executeFetchSingle(token, AbortSignal.timeout(this.timeoutMs));
       } catch (netErr: unknown) {
         const msg = netErr instanceof Error ? netErr.message : String(netErr);
         return {
