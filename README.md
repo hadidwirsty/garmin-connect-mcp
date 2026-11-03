@@ -41,7 +41,13 @@ Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.co
 
 ---
 
-## 🛠️ Katalog 24 Tools MCP
+## 🛠️ Katalog 25 Tools MCP
+
+> [!TIP]
+> **Konvensi Parameter**:
+> 1. **Fleksibilitas ID Aktivitas**: `activityId`, `activityIdA`, dan `activityIdB` menerima tipe angka maupun string numerik (contoh: `"24945473206"`).
+> 2. **Alias Rentang Tanggal**: Semua tool berbasis rentang tanggal mendukung pasangan parameter `startDate` & `endDate` maupun `fromDate` & `toDate` secara transparan.
+> 3. **Konvensi Tanggal Tidur & HRV**: Parameter `date` / `calendarDate` pada endpoint tidur dan HRV merepresentasikan **tanggal bangun pagi**, bukan tanggal mulai tidur malam (terverifikasi dari data live Garmin Connect).
 
 | Kategori | Nama Tool | Deskripsi & Parameter |
 | :--- | :--- | :--- |
@@ -69,6 +75,7 @@ Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.co
 | | `garmin_get_activity_streams` | **Unduh file FIT biner**, ekstrak telemetri per-detik dan **Sub-Integer VO2 Max** (belum terverifikasi terhadap FIT SDK resmi) (`activityId`, `sampling`: `1s`\|`5s`\|`10s`\|`split`). |
 | **Running Science** | `garmin_compare_activities` | **Komparasi Head-to-Head** 2 sesi lari (pace delta, HR delta, EF, elevation) (`activityIdA`, `activityIdB`). |
 | | `garmin_get_personal_records` | **Deteksi Rekor Pribadi (PRs)** untuk 1K, 5K, 10K, HM, FM, dan Longest Run dari ringkasan total aktivitas dengan paginasi riwayat otomatis (`maxActivities`, `limit`). |
+| | `garmin_analyze_activity_window` | **Analisis Jendela Waktu Aktivitas** (Balke Test / segmentasi interval waktu terfokus) menghitung jarak, pace rata-rata, detak jantung (rata-rata, maks, waktu di zona Z1-Z5), kadens rata-rata, dan statistik per segmen secara deterministik di server (`activityId`, `startOffsetSeconds`, `durationSeconds`, `segments`). |
 
 > [!NOTE]
 > **Catatan Latensi & Chunking**: Permintaan dengan rentang tanggal panjang yang melebihi batas endpoint resmi Garmin (misal: *steps* > 28 hari, *sleep* > 31 hari, *stress* > 28 hari, *daily summaries* > 365 hari) secara otomatis dipecah menjadi $N$ request berurutan (*sequential requests*), sehingga total waktu respons akan meningkat proporsional terhadap jumlah pecahan rentang tersebut.

@@ -93,6 +93,12 @@ export const TOOL_ENDPOINT_REGISTRY: Record<string, MethodPath[]> = {
 
   // 24. Tool Wellness Activities Range (Gap C)
   garmin_get_wellness_activities_range: [`GET ${GARMIN_ENDPOINTS.WELLNESS_ACTIVITIES_RANGE}`],
+
+  // 25. Tool Analisis Jendela Waktu Aktivitas (Balke Test / Window Analysis)
+  garmin_analyze_activity_window: [
+    `GET ${GARMIN_ENDPOINTS.ACTIVITY_FIT_DOWNLOAD}`,
+    `GET ${GARMIN_ENDPOINTS.HEART_RATE_ZONES}`,
+  ],
 };
 
 /**

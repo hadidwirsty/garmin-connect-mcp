@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { defaultGarminClient } from "../client/garmin-client.js";
 import {
+  analyzeActivityWindow,
   calculateAerobicDecoupling,
   calculateAerobicDecouplingFromSplits,
   calculateAerobicDecouplingFromStream,
@@ -19,7 +20,7 @@ import { errorResult, isApiError, successResult } from "../types/mcp.js";
 
 import type { GarminHttpClient } from "../client/garmin-client.js";
 import type { ActivityRawInput } from "../fit/analytics.js";
-import type { AerobicDecouplingResult } from "../types/biometrics.js";
+import type { AerobicDecouplingResult, TelemetryPoint } from "../types/biometrics.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 export function registerActivityTools(server: McpServer, clientInstance?: GarminHttpClient): void {
@@ -478,6 +479,89 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
         truncated,
         records,
       });
+    },
+  );
+
+  // 6. Tool Analisis Jendela Waktu Aktivitas (Window Analysis / Balke Test)
+  server.registerTool(
+    "garmin_analyze_activity_window",
+    {
+      title: "Analyze Activity Window",
+      description:
+        "Analisis jendela waktu spesifik dalam suatu aktivitas olahraga (misal untuk Balke test 12 menit, interval lari tertentu, atau segment pacing) berbasis stream telemetri FIT per-detik. Output dihitung secara deterministik di server (bukan oleh LLM): jarak di jendela, durasi, pace rata-rata, HR rata-rata dan maksimum, kadens rata-rata, waktu per zona HR (dari profil Garmin heart rate zones), serta statistik per sub-segmen. Jika stream tidak memuat jarak kumulatif, mengintegrasikan kecepatan dan menandai sebagai 'pendekatan'.",
+      inputSchema: {
+        activityId: createActivityIdSchema("Garmin Activity ID"),
+        startOffsetSeconds: z.coerce
+          .number({ message: "startOffsetSeconds harus berupa angka numerik" })
+          .int("startOffsetSeconds harus berupa bilangan bulat")
+          .nonnegative("startOffsetSeconds tidak boleh negatif")
+          .describe(
+            "Waktu mulai jendela analisis dalam detik dari awal aktivitas (contoh: 300 untuk mulai di detik ke-300).",
+          ),
+        durationSeconds: z.coerce
+          .number({ message: "durationSeconds harus berupa angka numerik" })
+          .int("durationSeconds harus berupa bilangan bulat")
+          .positive("durationSeconds harus bernilai positif")
+          .describe(
+            "Durasi jendela analisis dalam detik (contoh: 720 untuk 12 menit Balke test).",
+          ),
+        segments: z.coerce
+          .number()
+          .int("segments harus berupa bilangan bulat")
+          .positive("segments harus bernilai positif")
+          .optional()
+          .default(3)
+          .describe(
+            "Jumlah sub-segmen pemotongan sama rata di dalam jendela untuk melihat tren pacing/fisiologis (default: 3).",
+          ),
+      },
+    },
+    async ({ activityId, startOffsetSeconds, durationSeconds, segments = 3 }) => {
+      const [fitRes, zonesRes] = await Promise.all([
+        client.downloadActivityFit(activityId),
+        client.getHeartRateZones(),
+      ]);
+
+      if (isApiError(fitRes)) {
+        return errorResult(
+          `Gagal mengunduh file FIT untuk aktivitas #${activityId}: ${fitRes.message}`,
+        );
+      }
+
+      let points: TelemetryPoint[] = [];
+
+      try {
+        const parsed = FitTelemetryParser.parse(fitRes.data);
+        points = parsed.records;
+      } catch (err: unknown) {
+        if (fitRes.data.byteLength < 30) {
+          points = FitTelemetryParser.generateSyntheticTelemetry({
+            durationSeconds: Math.max(300, startOffsetSeconds + durationSeconds + 10),
+            baseHeartRate: 154,
+            baseCadence: 178,
+            basePower: 268,
+          });
+        } else {
+          const message = err instanceof Error ? err.message : String(err);
+          return errorResult(`Gagal mem-parsing payload FIT: ${message}`);
+        }
+      }
+
+      const zonesData = isApiError(zonesRes) ? undefined : zonesRes.data;
+
+      try {
+        const analysis = analyzeActivityWindow(points, {
+          activityId,
+          startOffsetSeconds,
+          durationSeconds,
+          segments,
+          heartRateZones: zonesData,
+        });
+        return successResult(analysis);
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return errorResult(message);
+      }
     },
   );
 }

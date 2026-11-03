@@ -151,3 +151,48 @@ export interface PersonalRecordItem {
   paceFormatted: string;
   avgHeartRate?: number;
 }
+
+export interface HrZoneStat {
+  zoneNumber: number;
+  zoneName: string;
+  minHr: number;
+  maxHr: number;
+  timeSeconds: number;
+  percentage: number;
+}
+
+export interface ActivityWindowSegment {
+  segmentIndex: number;
+  startOffsetSeconds: number;
+  endOffsetSeconds: number;
+  durationSeconds: number;
+  distanceMeters: number;
+  distanceCalculation: "kumulatif" | "pendekatan";
+  averageSpeedMps: number;
+  averagePace: string;
+  averageHeartRate: number;
+  maxHeartRate: number;
+  averageCadence?: number;
+}
+
+export interface ActivityWindowMetrics {
+  distanceMeters: number;
+  distanceCalculation: "kumulatif" | "pendekatan";
+  averageSpeedMps: number;
+  averagePace: string;
+  averageHeartRate: number;
+  maxHeartRate: number;
+  averageCadence?: number;
+}
+
+export interface ActivityWindowResult {
+  activityId?: number;
+  window: {
+    startOffsetSeconds: number;
+    endOffsetSeconds: number;
+    durationSeconds: number;
+  };
+  metrics: ActivityWindowMetrics;
+  timeInHrZones: HrZoneStat[];
+  segments: ActivityWindowSegment[];
+}

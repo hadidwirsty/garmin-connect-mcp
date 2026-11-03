@@ -198,9 +198,15 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
       garmin_get_hydration_range: { startDate: "2026-10-25", endDate: "2026-10-25" },
       garmin_get_daily_summaries_range: { startDate: "2026-10-25", endDate: "2026-10-25" },
       garmin_get_wellness_activities_range: { fromDate: "2026-10-25", untilDate: "2026-10-25" },
+      garmin_analyze_activity_window: {
+        activityId: 12345,
+        startOffsetSeconds: 0,
+        durationSeconds: 60,
+        segments: 3,
+      },
     };
 
-    it("seluruh 24 tool saat dieksekusi harus memanggil persis endpoint yang tercatat di TOOL_ENDPOINT_REGISTRY", async () => {
+    it("seluruh 25 tool saat dieksekusi harus memanggil persis endpoint yang tercatat di TOOL_ENDPOINT_REGISTRY", async () => {
       const recordedCalls: Array<{
         method: string;
         pathname: string;

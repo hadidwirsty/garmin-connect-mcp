@@ -6,6 +6,7 @@ import {
   CONVENTIONAL_MAX_SPEED_CV,
   CONVENTIONAL_MIN_MOVING_DURATION_SECONDS,
   CONVENTIONAL_STOPPED_SPEED_THRESHOLD_MPS,
+  analyzeActivityWindow,
   calculateAerobicDecoupling,
   calculateAerobicDecouplingFromSplits,
   calculateAerobicDecouplingFromStream,
@@ -14,6 +15,7 @@ import {
   findPersonalRecords,
   formatDuration,
   formatPaceFromSpeed,
+  normalizeHeartRateZones,
 } from "../src/fit/analytics.js";
 import type { TelemetryPoint } from "../src/types/biometrics.js";
 
@@ -459,6 +461,188 @@ describe("Fit Analytics & Running Science (TDD)", () => {
       expect(longest).toBeDefined();
       expect(longest?.activityId).toBe(3);
       expect(longest?.distanceMeters).toBe(15400);
+    });
+  });
+
+  describe("analyzeActivityWindow (Commit 10 TDD)", () => {
+    // Zona HR Mock:
+    // Z1: 110 - 132
+    // Z2: 133 - 148
+    // Z3: 149 - 162
+    // Z4: 163 - 174
+    // Z5: 175 - 220
+    const mockZones = [
+      { zoneNumber: 1, zoneLowBoundary: 110, zoneName: "Warm Up / Easy" },
+      { zoneNumber: 2, zoneLowBoundary: 133, zoneName: "Aerobic / Norwegian Base" },
+      { zoneNumber: 3, zoneLowBoundary: 149, zoneName: "Tempo / AeT" },
+      { zoneNumber: 4, zoneLowBoundary: 163, zoneName: "Threshold / Sub-LT2" },
+      { zoneNumber: 5, zoneLowBoundary: 175, zoneName: "Anaerobic / VO2 Max" },
+    ];
+
+    it("harus menghitung metrik jendela aktivitas dengan hasil hitung tangan yang eksak (Balke Test 12 menit = 720s)", () => {
+      // 1800 detik lari total
+      // Jendela analisis: detik 300 s.d. 1020 (durasi 720 detik / 12 menit)
+      // 3 Segmen (masing-masing 240 detik / 4 menit):
+      // - Segmen 1 (t = 300..539): speed 3.0 m/s (pace 05:33 /km), HR 140 bpm (Zone 2), Cadence 160. Dist = 720m
+      // - Segmen 2 (t = 540..779): speed 3.5 m/s (pace 04:46 /km), HR 160 bpm (Zone 3), Cadence 170. Dist = 840m
+      // - Segmen 3 (t = 780..1019): speed 4.0 m/s (pace 04:10 /km), HR 180 bpm (Zone 5), Cadence 180. Dist = 960m
+      const stream: TelemetryPoint[] = [];
+      let cumDist = 0;
+
+      for (let t = 0; t < 1800; t++) {
+        let speed = 2.5;
+        let hr = 120;
+        let cad = 150;
+
+        if (t >= 300 && t < 540) {
+          speed = 3.0;
+          hr = 140;
+          cad = 160;
+        } else if (t >= 540 && t < 780) {
+          speed = 3.5;
+          hr = 160;
+          cad = 170;
+        } else if (t >= 780 && t < 1020) {
+          speed = 4.0;
+          hr = 180;
+          cad = 180;
+        }
+
+        stream.push({
+          timestamp: 1700000000000 + t * 1000,
+          timeOffsetSeconds: t,
+          speed,
+          distanceMeters: cumDist,
+          heartRate: hr,
+          cadence: cad,
+        });
+
+        cumDist += speed;
+      }
+
+      const result = analyzeActivityWindow(stream, {
+        activityId: 24945473206,
+        startOffsetSeconds: 300,
+        durationSeconds: 720,
+        segments: 3,
+        heartRateZones: mockZones,
+      });
+
+      // 1. Identitas Jendela
+      expect(result.activityId).toBe(24945473206);
+      expect(result.window.startOffsetSeconds).toBe(300);
+      expect(result.window.endOffsetSeconds).toBe(1020);
+      expect(result.window.durationSeconds).toBe(720);
+
+      // 2. Metrik Kumulatif Jendela
+      // Total jarak = 720 + 840 + 960 = 2520m
+      expect(result.metrics.distanceMeters).toBe(2520);
+      expect(result.metrics.distanceCalculation).toBe("kumulatif");
+      expect(result.metrics.averageSpeedMps).toBe(3.5);
+      expect(result.metrics.averagePace).toBe("04:46 /km");
+      expect(result.metrics.averageHeartRate).toBe(160);
+      expect(result.metrics.maxHeartRate).toBe(180);
+      expect(result.metrics.averageCadence).toBe(170);
+
+      // 3. Distribusi Zona Heart Rate
+      // Zone 1 (110-132): 0s (0%)
+      // Zone 2 (133-148): 240s (33.3%)
+      // Zone 3 (149-162): 240s (33.3%)
+      // Zone 4 (163-174): 0s (0%)
+      // Zone 5 (175-220): 240s (33.3%)
+      expect(result.timeInHrZones).toHaveLength(5);
+      expect(result.timeInHrZones[0].timeSeconds).toBe(0);
+      expect(result.timeInHrZones[0].percentage).toBe(0);
+
+      expect(result.timeInHrZones[1].zoneNumber).toBe(2);
+      expect(result.timeInHrZones[1].timeSeconds).toBe(240);
+      expect(result.timeInHrZones[1].percentage).toBe(33.3);
+
+      expect(result.timeInHrZones[2].zoneNumber).toBe(3);
+      expect(result.timeInHrZones[2].timeSeconds).toBe(240);
+      expect(result.timeInHrZones[2].percentage).toBe(33.3);
+
+      expect(result.timeInHrZones[3].timeSeconds).toBe(0);
+
+      expect(result.timeInHrZones[4].zoneNumber).toBe(5);
+      expect(result.timeInHrZones[4].timeSeconds).toBe(240);
+      expect(result.timeInHrZones[4].percentage).toBe(33.3);
+
+      // 4. Statistik Per Segmen (3 segmen @ 240 detik)
+      expect(result.segments).toHaveLength(3);
+
+      // Segmen 1
+      expect(result.segments[0].segmentIndex).toBe(1);
+      expect(result.segments[0].durationSeconds).toBe(240);
+      expect(result.segments[0].distanceMeters).toBe(720);
+      expect(result.segments[0].averageSpeedMps).toBe(3);
+      expect(result.segments[0].averagePace).toBe("05:33 /km");
+      expect(result.segments[0].averageHeartRate).toBe(140);
+      expect(result.segments[0].maxHeartRate).toBe(140);
+      expect(result.segments[0].averageCadence).toBe(160);
+
+      // Segmen 2
+      expect(result.segments[1].segmentIndex).toBe(2);
+      expect(result.segments[1].durationSeconds).toBe(240);
+      expect(result.segments[1].distanceMeters).toBe(840);
+      expect(result.segments[1].averageSpeedMps).toBe(3.5);
+      expect(result.segments[1].averagePace).toBe("04:46 /km");
+      expect(result.segments[1].averageHeartRate).toBe(160);
+      expect(result.segments[1].maxHeartRate).toBe(160);
+      expect(result.segments[1].averageCadence).toBe(170);
+
+      // Segmen 3
+      expect(result.segments[2].segmentIndex).toBe(3);
+      expect(result.segments[2].durationSeconds).toBe(240);
+      expect(result.segments[2].distanceMeters).toBe(960);
+      expect(result.segments[2].averageSpeedMps).toBe(4);
+      expect(result.segments[2].averagePace).toBe("04:10 /km");
+      expect(result.segments[2].averageHeartRate).toBe(180);
+      expect(result.segments[2].maxHeartRate).toBe(180);
+      expect(result.segments[2].averageCadence).toBe(180);
+    });
+
+    it("harus mengintegrasikan kecepatan dan menandai 'pendekatan' bila stream tidak memiliki jarak kumulatif", () => {
+      // 600 detik tanpa field distanceMeters (undefined)
+      // Kecepatan konstan 3.0 m/s
+      // Jarak = 300 detik * 3.0 m/s = 900m
+      const stream: TelemetryPoint[] = [];
+      for (let t = 0; t < 600; t++) {
+        stream.push({
+          timestamp: 1700000000000 + t * 1000,
+          timeOffsetSeconds: t,
+          speed: 3.0,
+          heartRate: 150,
+        });
+      }
+
+      const result = analyzeActivityWindow(stream, {
+        startOffsetSeconds: 100,
+        durationSeconds: 300,
+        segments: 2,
+        heartRateZones: mockZones,
+      });
+
+      expect(result.metrics.distanceMeters).toBe(900);
+      expect(result.metrics.distanceCalculation).toBe("pendekatan");
+      expect(result.metrics.averagePace).toBe("05:33 /km");
+      expect(result.segments[0].distanceCalculation).toBe("pendekatan");
+      expect(result.segments[0].distanceMeters).toBe(450);
+      expect(result.segments[1].distanceMeters).toBe(450);
+    });
+
+    it("harus melempar error bila jendela waktu berada di luar jangkauan telemetri", () => {
+      const stream: TelemetryPoint[] = [
+        { timestamp: 1700000000000, timeOffsetSeconds: 0, speed: 3.0, heartRate: 140 },
+        { timestamp: 1700000001000, timeOffsetSeconds: 1, speed: 3.0, heartRate: 140 },
+      ];
+
+      expect(() =>
+        analyzeActivityWindow(stream, {
+          startOffsetSeconds: 500,
+          durationSeconds: 300,
+        }),
+      ).toThrow("Tidak ditemukan data telemetri stream");
     });
   });
 });
