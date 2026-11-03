@@ -488,7 +488,7 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Analyze Activity Window",
       description:
-        "Analisis jendela waktu spesifik dalam suatu aktivitas olahraga (misal untuk Balke test 12 menit, interval lari tertentu, atau segment pacing) berbasis stream telemetri FIT per-detik. Output dihitung secara deterministik di server (bukan oleh LLM): jarak di jendela, durasi, pace rata-rata, HR rata-rata dan maksimum, kadens rata-rata, waktu per zona HR (dari profil Garmin heart rate zones), serta statistik per sub-segmen. Jika stream tidak memuat jarak kumulatif, mengintegrasikan kecepatan dan menandai sebagai 'pendekatan'.",
+        "Analisis jendela waktu spesifik dalam suatu aktivitas olahraga (misal untuk Balke test 12 menit, interval lari tertentu, atau segment pacing) berbasis stream telemetri FIT per-detik. Output dihitung secara deterministik di server (bukan oleh LLM): jarak jendela (interpolasi linear), durasi, pace rata-rata, HR rata-rata (terbobot waktu) dan maksimum, kadens rata-rata, distribusi waktu per zona HR terbobot waktu (termasuk bucket 'Di bawah Z1', invarian total detik == durasi jendela) dicocokkan ke profil HR (RUNNING dengan fallback ke DEFAULT/custom), serta statistik per sub-segmen. startOffsetSeconds dihitung relatif terhadap elapsed time awal aktivitas (t=0); jeda rekaman (gap > 15s) dialokasikan ke bucket di bawah Z1 dan membatasi dt pendekatan. Jendela yang melewati akhir aktivitas akan ditolak dengan error eksplisit.",
       inputSchema: {
         activityId: createActivityIdSchema("Garmin Activity ID"),
         startOffsetSeconds: z.coerce
@@ -496,14 +496,14 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
           .int("startOffsetSeconds harus berupa bilangan bulat")
           .nonnegative("startOffsetSeconds tidak boleh negatif")
           .describe(
-            "Waktu mulai jendela analisis dalam detik dari awal aktivitas (contoh: 300 untuk mulai di detik ke-300).",
+            "Waktu mulai jendela analisis dalam detik relatif terhadap timestamp rekaman awal aktivitas (elapsed time t=0). Contoh: 300 untuk menit ke-5.",
           ),
         durationSeconds: z.coerce
           .number({ message: "durationSeconds harus berupa angka numerik" })
           .int("durationSeconds harus berupa bilangan bulat")
           .positive("durationSeconds harus bernilai positif")
           .describe(
-            "Durasi jendela analisis dalam detik (contoh: 720 untuk 12 menit Balke test).",
+            "Durasi jendela analisis dalam detik (contoh: 720 untuk 12 menit Balke test). Akhir jendela (startOffsetSeconds + durationSeconds) tidak boleh melampaui akhir durasi aktivitas.",
           ),
         segments: z.coerce
           .number()

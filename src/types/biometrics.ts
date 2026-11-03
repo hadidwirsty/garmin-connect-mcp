@@ -187,6 +187,7 @@ export interface ActivityWindowMetrics {
 
 export interface ActivityWindowResult {
   activityId?: number;
+  hrZoneProfileUsed: string;
   window: {
     startOffsetSeconds: number;
     endOffsetSeconds: number;

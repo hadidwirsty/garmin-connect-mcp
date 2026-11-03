@@ -528,8 +528,9 @@ describe("Fit Analytics & Running Science (TDD)", () => {
         heartRateZones: mockZones,
       });
 
-      // 1. Identitas Jendela
+      // 1. Identitas Jendela & Profil Zona
       expect(result.activityId).toBe(24945473206);
+      expect(result.hrZoneProfileUsed).toBe("Custom Zones");
       expect(result.window.startOffsetSeconds).toBe(300);
       expect(result.window.endOffsetSeconds).toBe(1020);
       expect(result.window.durationSeconds).toBe(720);
@@ -544,32 +545,46 @@ describe("Fit Analytics & Running Science (TDD)", () => {
       expect(result.metrics.maxHeartRate).toBe(180);
       expect(result.metrics.averageCadence).toBe(170);
 
-      // 3. Distribusi Zona Heart Rate
+      // 3. Distribusi Zona Heart Rate (6 Bucket: Zona 0 s.d. 5)
+      // Bucket 0 (Di Bawah Z1: < 110 bpm): 0s
       // Zone 1 (110-132): 0s (0%)
       // Zone 2 (133-148): 240s (33.3%)
       // Zone 3 (149-162): 240s (33.3%)
       // Zone 4 (163-174): 0s (0%)
       // Zone 5 (175-220): 240s (33.3%)
-      expect(result.timeInHrZones).toHaveLength(5);
+      expect(result.timeInHrZones).toHaveLength(6);
+      expect(result.timeInHrZones[0].zoneNumber).toBe(0);
+      expect(result.timeInHrZones[0].zoneName).toContain("Di bawah Z1");
       expect(result.timeInHrZones[0].timeSeconds).toBe(0);
-      expect(result.timeInHrZones[0].percentage).toBe(0);
 
-      expect(result.timeInHrZones[1].zoneNumber).toBe(2);
-      expect(result.timeInHrZones[1].timeSeconds).toBe(240);
-      expect(result.timeInHrZones[1].percentage).toBe(33.3);
+      expect(result.timeInHrZones[1].zoneNumber).toBe(1);
+      expect(result.timeInHrZones[1].timeSeconds).toBe(0);
 
-      expect(result.timeInHrZones[2].zoneNumber).toBe(3);
+      expect(result.timeInHrZones[2].zoneNumber).toBe(2);
       expect(result.timeInHrZones[2].timeSeconds).toBe(240);
       expect(result.timeInHrZones[2].percentage).toBe(33.3);
 
-      expect(result.timeInHrZones[3].timeSeconds).toBe(0);
+      expect(result.timeInHrZones[3].zoneNumber).toBe(3);
+      expect(result.timeInHrZones[3].timeSeconds).toBe(240);
+      expect(result.timeInHrZones[3].percentage).toBe(33.3);
 
-      expect(result.timeInHrZones[4].zoneNumber).toBe(5);
-      expect(result.timeInHrZones[4].timeSeconds).toBe(240);
-      expect(result.timeInHrZones[4].percentage).toBe(33.3);
+      expect(result.timeInHrZones[4].zoneNumber).toBe(4);
+      expect(result.timeInHrZones[4].timeSeconds).toBe(0);
+
+      expect(result.timeInHrZones[5].zoneNumber).toBe(5);
+      expect(result.timeInHrZones[5].timeSeconds).toBe(240);
+      expect(result.timeInHrZones[5].percentage).toBe(33.3);
+
+      // Invarian Poin 3b: jumlah detik semua bucket == durasi jendela
+      const sumZoneSeconds = result.timeInHrZones.reduce((sum, z) => sum + z.timeSeconds, 0);
+      expect(sumZoneSeconds).toBe(720);
 
       // 4. Statistik Per Segmen (3 segmen @ 240 detik)
       expect(result.segments).toHaveLength(3);
+
+      // Invarian Poin 3d: jumlah jarak segmen == jarak total jendela
+      const sumSegmentDist = result.segments.reduce((sum, s) => sum + s.distanceMeters, 0);
+      expect(Math.round(sumSegmentDist * 10) / 10).toBe(result.metrics.distanceMeters);
 
       // Segmen 1
       expect(result.segments[0].segmentIndex).toBe(1);
@@ -600,6 +615,102 @@ describe("Fit Analytics & Running Science (TDD)", () => {
       expect(result.segments[2].averageHeartRate).toBe(180);
       expect(result.segments[2].maxHeartRate).toBe(180);
       expect(result.segments[2].averageCadence).toBe(180);
+    });
+
+    it("harus memilih profil zona HR menurut sport (RUNNING) dengan fallback ke DEFAULT", () => {
+      const v2Dto = [
+        {
+          sport: "DEFAULT",
+          zone1Floor: 115,
+          zone2Floor: 135,
+          zone3Floor: 155,
+          zone4Floor: 170,
+          zone5Floor: 180,
+          maxHeartRateUsed: 195,
+        },
+        {
+          sport: "RUNNING",
+          zone1Floor: 125,
+          zone2Floor: 145,
+          zone3Floor: 165,
+          zone4Floor: 175,
+          zone5Floor: 185,
+          maxHeartRateUsed: 200,
+        },
+      ];
+
+      const resRunning = normalizeHeartRateZones(v2Dto, "RUNNING");
+      expect(resRunning.profileName).toBe("RUNNING");
+      expect(resRunning.zones[1].minHr).toBe(125);
+      expect(resRunning.zones[0].maxHr).toBe(124);
+
+      // Fallback ke DEFAULT jika sport yang dicari tidak ada (misal SWIMMING)
+      const resFallback = normalizeHeartRateZones(v2Dto, "SWIMMING");
+      expect(resFallback.profileName).toBe("DEFAULT");
+      expect(resFallback.zones[1].minHr).toBe(115);
+    });
+
+    it("harus menginterpolasi batas jendela linear saat batas waktu di antara sampel", () => {
+      // 3 titik sampel: t=0 (dist=0), t=10 (dist=100m), t=20 (dist=200m)
+      const stream: TelemetryPoint[] = [
+        { timestamp: 1700000000000, timeOffsetSeconds: 0, distanceMeters: 0, speed: 10, heartRate: 150 },
+        { timestamp: 1700000010000, timeOffsetSeconds: 10, distanceMeters: 100, speed: 10, heartRate: 150 },
+        { timestamp: 1700000020000, timeOffsetSeconds: 20, distanceMeters: 200, speed: 10, heartRate: 150 },
+      ];
+
+      // Jendela dari t=5 sampai t=15 (durasi 10 detik)
+      // Pada t=5: dist = 50m
+      // Pada t=15: dist = 150m
+      // Jarak jendela = 100m
+      const result = analyzeActivityWindow(stream, {
+        startOffsetSeconds: 5,
+        durationSeconds: 10,
+        segments: 2,
+      });
+
+      expect(result.metrics.distanceMeters).toBe(100);
+      expect(result.segments[0].distanceMeters).toBe(50);
+      expect(result.segments[1].distanceMeters).toBe(50);
+      expect(result.segments[0].distanceMeters + result.segments[1].distanceMeters).toBe(100);
+    });
+
+    it("harus menangani jeda rekaman (gap > 15 detik) dan mengalokasikannya ke bucket di bawah Z1", () => {
+      // Sampel dengan jeda 60 detik (auto-pause) dari t=10 ke t=70
+      const stream: TelemetryPoint[] = [
+        { timestamp: 1700000000000, timeOffsetSeconds: 0, distanceMeters: 0, speed: 3, heartRate: 140 },
+        { timestamp: 1700000010000, timeOffsetSeconds: 10, distanceMeters: 30, speed: 3, heartRate: 140 },
+        { timestamp: 1700000070000, timeOffsetSeconds: 70, distanceMeters: 30, speed: 3, heartRate: 140 },
+        { timestamp: 1700000080000, timeOffsetSeconds: 80, distanceMeters: 60, speed: 3, heartRate: 140 },
+      ];
+
+      // Jendela mencakup jeda: t=0 s.d. 80 (durasi 80 detik)
+      const result = analyzeActivityWindow(stream, {
+        startOffsetSeconds: 0,
+        durationSeconds: 80,
+      });
+
+      // Total detik semua zona harus tetap sama dengan durasi jendela (80 detik)
+      const totalSec = result.timeInHrZones.reduce((sum, z) => sum + z.timeSeconds, 0);
+      expect(totalSec).toBe(80);
+
+      // Waktu jeda (gap 60s - 1s aktif = 59s) masuk ke bucket 0 ("Di bawah Z1 / Rest")
+      const belowZ1 = result.timeInHrZones.find((z) => z.zoneNumber === 0);
+      expect(belowZ1?.timeSeconds).toBeGreaterThanOrEqual(59);
+    });
+
+    it("harus melempar error jelas bila jendela waktu melampaui akhir durasi aktivitas (3e)", () => {
+      const stream: TelemetryPoint[] = [
+        { timestamp: 1700000000000, timeOffsetSeconds: 0, speed: 3.0, heartRate: 140 },
+        { timestamp: 1700000060000, timeOffsetSeconds: 60, speed: 3.0, heartRate: 140 },
+      ];
+
+      // Durasi aktivitas hanya 60 detik, meminta sampai detik ke-100
+      expect(() =>
+        analyzeActivityWindow(stream, {
+          startOffsetSeconds: 30,
+          durationSeconds: 70, // end = 100 > 60
+        }),
+      ).toThrow("Jendela waktu melebihi akhir aktivitas: akhir jendela (detik ke-100) melampaui durasi rekaman aktivitas (detik ke-60)");
     });
 
     it("harus mengintegrasikan kecepatan dan menandai 'pendekatan' bila stream tidak memiliki jarak kumulatif", () => {
@@ -642,7 +753,7 @@ describe("Fit Analytics & Running Science (TDD)", () => {
           startOffsetSeconds: 500,
           durationSeconds: 300,
         }),
-      ).toThrow("Tidak ditemukan data telemetri stream");
+      ).toThrow("melampaui durasi rekaman aktivitas");
     });
   });
 });

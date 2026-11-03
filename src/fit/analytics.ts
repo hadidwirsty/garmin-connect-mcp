@@ -736,11 +736,33 @@ export interface NormalizedHrZone {
   zoneName: string;
 }
 
+export interface NormalizedHrZonesResult {
+  profileName: string;
+  zones: NormalizedHrZone[];
+}
+
 /**
- * Menormalkan data zona detak jantung (Garmin v2 DTO atau array zona sederhana) menjadi NormalizedHrZone[].
+ * Menormalkan data zona detak jantung (Garmin v2 DTO atau array zona sederhana) menjadi NormalizedHrZonesResult.
+ * Memprioritaskan sport aktivitas (misal RUNNING), dengan fallback ke DEFAULT, lalu profil pertama yang tersedia.
+ * Menghasilkan 6 bucket: bucket 0 ("Di bawah Z1 / Rest") dan zona 1 s.d. 5.
  */
-export function normalizeHeartRateZones(zonesData: unknown): NormalizedHrZone[] {
-  if (!zonesData) return [];
+export function normalizeHeartRateZones(
+  zonesData: unknown,
+  preferredSport = "RUNNING",
+): NormalizedHrZonesResult {
+  const fallbackResult: NormalizedHrZonesResult = {
+    profileName: "Standard Fallback Profile",
+    zones: [
+      { zoneNumber: 0, minHr: 0, maxHr: 109, zoneName: "Di bawah Z1 / Rest" },
+      { zoneNumber: 1, minHr: 110, maxHr: 130, zoneName: "Warm Up / Easy (Z1)" },
+      { zoneNumber: 2, minHr: 131, maxHr: 150, zoneName: "Aerobic / Base (Z2)" },
+      { zoneNumber: 3, minHr: 151, maxHr: 165, zoneName: "Tempo (Z3)" },
+      { zoneNumber: 4, minHr: 166, maxHr: 179, zoneName: "Threshold (Z4)" },
+      { zoneNumber: 5, minHr: 180, maxHr: 220, zoneName: "Maximum / VO2 Max (Z5)" },
+    ],
+  };
+
+  if (!zonesData) return fallbackResult;
 
   if (Array.isArray(zonesData) && zonesData.length > 0) {
     const first = zonesData[0];
@@ -748,25 +770,30 @@ export function normalizeHeartRateZones(zonesData: unknown): NormalizedHrZone[] 
     // Format A: Garmin v2 DTO ({ zone1Floor, zone2Floor, ..., sport: 'RUNNING' | 'DEFAULT' })
     if (first && typeof first === "object" && "zone1Floor" in first) {
       const typedList = zonesData as Array<Record<string, unknown>>;
-      const runningItem =
-        typedList.find((z) => z.sport === "RUNNING") ||
-        typedList.find((z) => z.sport === "DEFAULT") ||
-        first;
+      const runningItem = typedList.find((z) => z.sport === preferredSport);
+      const defaultItem = typedList.find((z) => z.sport === "DEFAULT");
+      const selectedItem = runningItem ?? defaultItem ?? first;
 
-      const z1Floor = (runningItem.zone1Floor as number) || 120;
-      const z2Floor = (runningItem.zone2Floor as number) || 140;
-      const z3Floor = (runningItem.zone3Floor as number) || 160;
-      const z4Floor = (runningItem.zone4Floor as number) || 175;
-      const z5Floor = (runningItem.zone5Floor as number) || 185;
-      const maxHr = (runningItem.maxHeartRateUsed as number) || 220;
+      const profileName = (selectedItem.sport as string) || "Garmin User Profile";
 
-      return [
-        { zoneNumber: 1, minHr: z1Floor, maxHr: z2Floor - 1, zoneName: "Warm Up / Easy (Z1)" },
-        { zoneNumber: 2, minHr: z2Floor, maxHr: z3Floor - 1, zoneName: "Aerobic / Base (Z2)" },
-        { zoneNumber: 3, minHr: z3Floor, maxHr: z4Floor - 1, zoneName: "Tempo (Z3)" },
-        { zoneNumber: 4, minHr: z4Floor, maxHr: z5Floor - 1, zoneName: "Threshold (Z4)" },
-        { zoneNumber: 5, minHr: z5Floor, maxHr: maxHr, zoneName: "Maximum / VO2 Max (Z5)" },
-      ];
+      const z1Floor = (selectedItem.zone1Floor as number) || 120;
+      const z2Floor = (selectedItem.zone2Floor as number) || 140;
+      const z3Floor = (selectedItem.zone3Floor as number) || 160;
+      const z4Floor = (selectedItem.zone4Floor as number) || 175;
+      const z5Floor = (selectedItem.zone5Floor as number) || 185;
+      const maxHr = (selectedItem.maxHeartRateUsed as number) || 220;
+
+      return {
+        profileName,
+        zones: [
+          { zoneNumber: 0, minHr: 0, maxHr: Math.max(0, z1Floor - 1), zoneName: "Di bawah Z1 / Rest" },
+          { zoneNumber: 1, minHr: z1Floor, maxHr: z2Floor - 1, zoneName: "Warm Up / Easy (Z1)" },
+          { zoneNumber: 2, minHr: z2Floor, maxHr: z3Floor - 1, zoneName: "Aerobic / Base (Z2)" },
+          { zoneNumber: 3, minHr: z3Floor, maxHr: z4Floor - 1, zoneName: "Tempo (Z3)" },
+          { zoneNumber: 4, minHr: z4Floor, maxHr: z5Floor - 1, zoneName: "Threshold (Z4)" },
+          { zoneNumber: 5, minHr: z5Floor, maxHr: maxHr, zoneName: "Maximum / VO2 Max (Z5)" },
+        ],
+      };
     }
 
     // Format B: Array of { zoneNumber, zoneLowBoundary, zoneName }
@@ -778,27 +805,32 @@ export function normalizeHeartRateZones(zonesData: unknown): NormalizedHrZone[] 
       }));
 
       const sorted = [...typedList].sort((a, b) => a.zoneNumber - b.zoneNumber);
-      return sorted.map((z, idx) => {
+      const z1 = sorted[0];
+      const z1Low = z1 ? z1.zoneLowBoundary : 110;
+
+      const mappedZones: NormalizedHrZone[] = [
+        { zoneNumber: 0, minHr: 0, maxHr: Math.max(0, z1Low - 1), zoneName: "Di bawah Z1 / Rest" },
+      ];
+
+      sorted.forEach((z, idx) => {
         const next = sorted[idx + 1];
         const maxHr = next ? next.zoneLowBoundary - 1 : 220;
-        return {
+        mappedZones.push({
           zoneNumber: z.zoneNumber,
           minHr: z.zoneLowBoundary,
           maxHr,
           zoneName: z.zoneName,
-        };
+        });
       });
+
+      return {
+        profileName: "Custom Zones",
+        zones: mappedZones,
+      };
     }
   }
 
-  // Fallback standar bila profil zona tidak ditemukan
-  return [
-    { zoneNumber: 1, minHr: 110, maxHr: 130, zoneName: "Warm Up / Easy (Z1)" },
-    { zoneNumber: 2, minHr: 131, maxHr: 150, zoneName: "Aerobic / Base (Z2)" },
-    { zoneNumber: 3, minHr: 151, maxHr: 165, zoneName: "Tempo (Z3)" },
-    { zoneNumber: 4, minHr: 166, maxHr: 179, zoneName: "Threshold (Z4)" },
-    { zoneNumber: 5, minHr: 180, maxHr: 220, zoneName: "Maximum / VO2 Max (Z5)" },
-  ];
+  return fallbackResult;
 }
 
 export interface ActivityWindowOptions {
@@ -807,12 +839,23 @@ export interface ActivityWindowOptions {
   durationSeconds: number;
   segments?: number;
   heartRateZones?: unknown;
+  preferredSport?: string;
 }
 
 /**
  * Menganalisis jendela waktu spesifik dalam aktivitas lari (misal: Balke test 12 menit)
  * berbasis rekaman stream telemetri per-detik. Seluruh kalkulasi dieksekusi secara deterministik
  * di server tanpa delegasi ke LLM.
+ *
+ * Konvensi:
+ * 1. startOffsetSeconds dihitung relatif terhadap elapsed time (timestamp awal aktivitas t=0).
+ * 2. Jeda rekaman (gap > 15 detik) ditangani konsisten dengan konvensi decoupling:
+ *    saat integrasi pendekatan jarak, dt dibatasi ke 1 detik; waktu jeda selebihnya
+ *    dialokasikan ke bucket "Di bawah Z1 / Jeda Rekaman".
+ * 3. Batas jendela antar dua sampel menggunakan interpolasi linear untuk jarak kumulatif
+ *    sehingga jumlah jarak segmen tepat sama dengan jarak jendela total.
+ * 4. Invarian waktu zona: total detik semua bucket (zona 0 s.d. 5) tepat sama dengan durasi jendela.
+ * 5. Jika jendela waktu melampaui akhir durasi aktivitas, error eksplisit dilempar (bukan terpotong diam-diam).
  */
 export function analyzeActivityWindow(
   records: TelemetryPoint[],
@@ -824,170 +867,286 @@ export function analyzeActivityWindow(
     durationSeconds,
     segments = 3,
     heartRateZones,
+    preferredSport = "RUNNING",
   } = options;
 
+  if (!records || records.length === 0) {
+    throw new Error("Tidak ditemukan data telemetri stream dalam rekaman aktivitas.");
+  }
+
+  const sortedRecords = [...records].sort(
+    (a, b) => (a.timeOffsetSeconds ?? 0) - (b.timeOffsetSeconds ?? 0),
+  );
+
+  const tMin = sortedRecords[0].timeOffsetSeconds ?? 0;
+  const tMax = sortedRecords[sortedRecords.length - 1].timeOffsetSeconds ?? 0;
   const endOffsetSeconds = startOffsetSeconds + durationSeconds;
   const numSegments = Math.max(1, segments);
 
-  // Filter titik yang berada dalam jendela waktu [startOffsetSeconds, endOffsetSeconds)
-  const windowRecords = records.filter(
-    (p) =>
-      p.timeOffsetSeconds !== undefined &&
-      p.timeOffsetSeconds >= startOffsetSeconds &&
-      p.timeOffsetSeconds < endOffsetSeconds,
-  );
-
-  if (windowRecords.length === 0) {
+  if (startOffsetSeconds < tMin) {
     throw new Error(
-      `Tidak ditemukan data telemetri stream dalam rentang jendela waktu detik ke-${startOffsetSeconds} s.d. ${endOffsetSeconds}.`,
+      `startOffsetSeconds (${startOffsetSeconds}) lebih kecil dari waktu awal rekaman aktivitas (${tMin} detik).`,
+    );
+  }
+
+  if (startOffsetSeconds > tMax) {
+    throw new Error(
+      `startOffsetSeconds (${startOffsetSeconds}) melampaui durasi rekaman aktivitas (${tMax} detik).`,
+    );
+  }
+
+  // 3e. Jendela melewati akhir aktivitas: error jelas, bukan data terpotong diam-diam
+  if (endOffsetSeconds > tMax) {
+    throw new Error(
+      `Jendela waktu melebihi akhir aktivitas: akhir jendela (detik ke-${endOffsetSeconds}) melampaui durasi rekaman aktivitas (detik ke-${tMax}). Harap sesuaikan startOffsetSeconds atau durationSeconds.`,
     );
   }
 
   // Evaluasi apakah stream memiliki jarak kumulatif (distanceMeters) yang valid
-  const hasCumulativeDistance = windowRecords.some(
+  const hasCumulativeDistance = sortedRecords.some(
     (p) => p.distanceMeters !== undefined && p.distanceMeters > 0,
   );
 
-  // Helper kalkulasi jarak untuk suatu subset titik
-  function calcDistance(
-    pts: TelemetryPoint[],
-    subStartOffset: number,
-    subEndOffset: number,
-  ): { distanceMeters: number; distanceCalculation: "kumulatif" | "pendekatan" } {
-    if (pts.length === 0) {
-      return { distanceMeters: 0, distanceCalculation: hasCumulativeDistance ? "kumulatif" : "pendekatan" };
-    }
+  // 3d. Interpolasi Linear Jarak Kumulatif pada waktu t
+  function getInterpolatedDistance(t: number): number {
+    if (!hasCumulativeDistance) return 0;
+    if (t <= tMin) return sortedRecords[0].distanceMeters ?? 0;
+    if (t >= tMax) return sortedRecords[sortedRecords.length - 1].distanceMeters ?? 0;
 
-    if (hasCumulativeDistance) {
-      const firstDist = pts[0].distanceMeters ?? 0;
-      // Cari titik tepat setelah sub-jendela jika ada di records penuh
-      const nextPt = records.find(
-        (p) => p.timeOffsetSeconds !== undefined && p.timeOffsetSeconds >= subEndOffset,
-      );
+    for (let i = 0; i < sortedRecords.length - 1; i++) {
+      const cur = sortedRecords[i];
+      const next = sortedRecords[i + 1];
+      const tCur = cur.timeOffsetSeconds ?? 0;
+      const tNext = next.timeOffsetSeconds ?? 0;
 
-      let dist = 0;
-      if (nextPt && nextPt.distanceMeters !== undefined && nextPt.distanceMeters > firstDist) {
-        dist = nextPt.distanceMeters - firstDist;
-      } else {
-        const lastDist = pts[pts.length - 1].distanceMeters ?? 0;
-        const lastSpeed = pts[pts.length - 1].speed ?? 0;
-        dist = lastDist - firstDist + lastSpeed;
-      }
-
-      if (dist > 0) {
-        return { distanceMeters: Math.round(dist * 10) / 10, distanceCalculation: "kumulatif" };
-      }
-    }
-
-    // Pendekatan: integrasikan kecepatan sum(speed * dt)
-    let dist = 0;
-    for (let i = 0; i < pts.length; i++) {
-      const cur = pts[i];
-      let dt = 1;
-      if (i < pts.length - 1) {
-        const next = pts[i + 1];
-        if (next.timeOffsetSeconds !== undefined && cur.timeOffsetSeconds !== undefined) {
-          dt = Math.max(1, next.timeOffsetSeconds - cur.timeOffsetSeconds);
+      if (t >= tCur && t <= tNext) {
+        const dCur = cur.distanceMeters ?? 0;
+        const dNext = next.distanceMeters ?? dCur;
+        if (tNext === tCur) return dCur;
+        // Jika celah rekaman > 15 detik, jarak tidak bertambah selama jeda
+        if (tNext - tCur > CONVENTIONAL_MAX_SAMPLE_GAP_SECONDS) {
+          return dCur;
         }
+        const ratio = (t - tCur) / (tNext - tCur);
+        return dCur + ratio * (dNext - dCur);
       }
-      dist += (cur.speed ?? 0) * dt;
     }
-
-    return { distanceMeters: Math.round(dist * 10) / 10, distanceCalculation: "pendekatan" };
+    return sortedRecords[sortedRecords.length - 1].distanceMeters ?? 0;
   }
 
-  const overallDist = calcDistance(windowRecords, startOffsetSeconds, endOffsetSeconds);
+  // Integrasi Kecepatan (mode pendekatan bila distanceMeters tidak tersedia di stream)
+  function getSpeedIntegratedDistance(tA: number, tB: number): number {
+    let dist = 0;
+    for (let i = 0; i < sortedRecords.length; i++) {
+      const cur = sortedRecords[i];
+      const tCur = cur.timeOffsetSeconds ?? 0;
+      const tNext =
+        i < sortedRecords.length - 1
+          ? (sortedRecords[i + 1].timeOffsetSeconds ?? tCur + 1)
+          : Math.max(tCur + 1, tMax);
+
+      const overlapStart = Math.max(tA, tCur);
+      const overlapEnd = Math.min(tB, tNext);
+
+      if (overlapEnd > overlapStart) {
+        let rawDt = overlapEnd - overlapStart;
+        if (tNext - tCur > CONVENTIONAL_MAX_SAMPLE_GAP_SECONDS) {
+          const activeUntil = tCur + 1;
+          const activeSec =
+            Math.max(0, Math.min(overlapEnd, activeUntil) - Math.min(overlapStart, activeUntil));
+          rawDt = activeSec;
+        }
+        dist += (cur.speed ?? 0) * rawDt;
+      }
+    }
+    return dist;
+  }
+
+  function calcIntervalDistance(
+    tA: number,
+    tB: number,
+  ): { distanceMeters: number; distanceCalculation: "kumulatif" | "pendekatan" } {
+    if (hasCumulativeDistance) {
+      const dist = getInterpolatedDistance(tB) - getInterpolatedDistance(tA);
+      return {
+        distanceMeters: Math.round(dist * 10) / 10,
+        distanceCalculation: "kumulatif",
+      };
+    } else {
+      const dist = getSpeedIntegratedDistance(tA, tB);
+      return {
+        distanceMeters: Math.round(dist * 10) / 10,
+        distanceCalculation: "pendekatan",
+      };
+    }
+  }
+
+  const overallDist = calcIntervalDistance(startOffsetSeconds, endOffsetSeconds);
   const actualDuration = durationSeconds;
   const avgSpeed = actualDuration > 0 ? overallDist.distanceMeters / actualDuration : 0;
   const avgPace = formatPaceFromSpeed(avgSpeed);
 
-  const hrPoints = windowRecords.filter((p) => p.heartRate !== undefined && p.heartRate > 0);
-  const avgHr =
-    hrPoints.length > 0
-      ? Math.round((hrPoints.reduce((acc, p) => acc + p.heartRate!, 0) / hrPoints.length) * 10) / 10
-      : 0;
-  const maxHr = hrPoints.length > 0 ? Math.max(...hrPoints.map((p) => p.heartRate!)) : 0;
-
-  const cadencePoints = windowRecords.filter((p) => p.cadence !== undefined && p.cadence > 0);
-  const avgCadence =
-    cadencePoints.length > 0
-      ? Math.round((cadencePoints.reduce((acc, p) => acc + p.cadence!, 0) / cadencePoints.length) * 10) / 10
-      : undefined;
-
-  // Distribusi Zona Heart Rate
-  const normalizedZones = normalizeHeartRateZones(heartRateZones);
+  // 3a & 3b. Distribusi Zona Heart Rate & Profil HR
+  const { profileName, zones } = normalizeHeartRateZones(heartRateZones, preferredSport);
   const zoneTimes = new Map<number, number>();
-  for (let z = 1; z <= 5; z++) {
+  for (let z = 0; z <= 5; z++) {
     zoneTimes.set(z, 0);
   }
 
-  for (let i = 0; i < windowRecords.length; i++) {
-    const cur = windowRecords[i];
-    let dt = 1;
-    if (i < windowRecords.length - 1) {
-      const next = windowRecords[i + 1];
-      if (next.timeOffsetSeconds !== undefined && cur.timeOffsetSeconds !== undefined) {
-        dt = Math.max(1, next.timeOffsetSeconds - cur.timeOffsetSeconds);
-      }
-    }
+  let totalWeightedHr = 0;
+  let totalActiveHrSeconds = 0;
+  let maxHr = 0;
 
-    if (cur.heartRate && normalizedZones.length >= 5) {
-      const hr = cur.heartRate;
-      for (const z of normalizedZones) {
-        if (hr >= z.minHr && hr <= z.maxHr) {
-          zoneTimes.set(z.zoneNumber, (zoneTimes.get(z.zoneNumber) ?? 0) + dt);
-          break;
-        } else if (z.zoneNumber === 5 && hr > z.maxHr) {
-          zoneTimes.set(5, (zoneTimes.get(5) ?? 0) + dt);
-          break;
+  let totalWeightedCadence = 0;
+  let totalActiveCadenceSeconds = 0;
+
+  for (let i = 0; i < sortedRecords.length; i++) {
+    const cur = sortedRecords[i];
+    const tCur = cur.timeOffsetSeconds ?? 0;
+    const tNext =
+      i < sortedRecords.length - 1
+        ? (sortedRecords[i + 1].timeOffsetSeconds ?? tCur + 1)
+        : Math.max(tCur + 1, endOffsetSeconds);
+
+    const overlapStart = Math.max(startOffsetSeconds, tCur);
+    const overlapEnd = Math.min(endOffsetSeconds, tNext);
+
+    if (overlapEnd > overlapStart) {
+      const dt = overlapEnd - overlapStart;
+      const isGap = tNext - tCur > CONVENTIONAL_MAX_SAMPLE_GAP_SECONDS;
+
+      let activeDt = dt;
+      let gapDt = 0;
+
+      if (isGap) {
+        const activeEnd = tCur + 1;
+        const activeSec =
+          Math.max(0, Math.min(overlapEnd, activeEnd) - Math.min(overlapStart, activeEnd));
+        activeDt = activeSec;
+        gapDt = dt - activeDt;
+      }
+
+      if (gapDt > 0) {
+        zoneTimes.set(0, (zoneTimes.get(0) ?? 0) + gapDt);
+      }
+
+      if (activeDt > 0) {
+        const hr = cur.heartRate;
+        if (hr !== undefined && hr > 0) {
+          maxHr = Math.max(maxHr, hr);
+          totalWeightedHr += hr * activeDt;
+          totalActiveHrSeconds += activeDt;
+
+          const z1 = zones.find((z) => z.zoneNumber === 1);
+          const z5 = zones.find((z) => z.zoneNumber === 5);
+          if (z1 && hr < z1.minHr) {
+            zoneTimes.set(0, (zoneTimes.get(0) ?? 0) + activeDt);
+          } else if (z5 && hr > z5.maxHr) {
+            zoneTimes.set(5, (zoneTimes.get(5) ?? 0) + activeDt);
+          } else {
+            let matched = false;
+            for (const z of zones) {
+              if (z.zoneNumber >= 1 && z.zoneNumber <= 5 && hr >= z.minHr && hr <= z.maxHr) {
+                zoneTimes.set(z.zoneNumber, (zoneTimes.get(z.zoneNumber) ?? 0) + activeDt);
+                matched = true;
+                break;
+              }
+            }
+            if (!matched) {
+              zoneTimes.set(0, (zoneTimes.get(0) ?? 0) + activeDt);
+            }
+          }
+        } else {
+          zoneTimes.set(0, (zoneTimes.get(0) ?? 0) + activeDt);
+        }
+
+        if (cur.cadence !== undefined && cur.cadence > 0) {
+          totalWeightedCadence += cur.cadence * activeDt;
+          totalActiveCadenceSeconds += activeDt;
         }
       }
     }
   }
 
-  const timeInHrZones: HrZoneStat[] = normalizedZones.map((z) => {
-    const timeSec = zoneTimes.get(z.zoneNumber) ?? 0;
-    const pct = actualDuration > 0 ? Math.round((timeSec / actualDuration) * 1000) / 10 : 0;
+  const avgHr =
+    totalActiveHrSeconds > 0
+      ? Math.round((totalWeightedHr / totalActiveHrSeconds) * 10) / 10
+      : 0;
+
+  const avgCadence =
+    totalActiveCadenceSeconds > 0
+      ? Math.round((totalWeightedCadence / totalActiveCadenceSeconds) * 10) / 10
+      : undefined;
+
+  const timeInHrZones: HrZoneStat[] = zones.map((z) => {
+    const sec = zoneTimes.get(z.zoneNumber) ?? 0;
+    const pct = actualDuration > 0 ? Math.round((sec / actualDuration) * 1000) / 10 : 0;
     return {
       zoneNumber: z.zoneNumber,
       zoneName: z.zoneName,
       minHr: z.minHr,
       maxHr: z.maxHr,
-      timeSeconds: timeSec,
+      timeSeconds: sec,
       percentage: pct,
     };
   });
 
-  // Statistik Per Segmen
+  // Statistik Per Segmen (3d: pembagian waktu linier)
   const segmentDuration = durationSeconds / numSegments;
   const segmentsStats: ActivityWindowSegment[] = [];
 
   for (let s = 0; s < numSegments; s++) {
     const segStart = startOffsetSeconds + s * segmentDuration;
     const segEnd = startOffsetSeconds + (s + 1) * segmentDuration;
-    const segPoints = windowRecords.filter(
-      (p) =>
-        p.timeOffsetSeconds !== undefined &&
-        p.timeOffsetSeconds >= segStart &&
-        p.timeOffsetSeconds < segEnd,
-    );
-
-    const segDist = calcDistance(segPoints, segStart, segEnd);
+    const segDist = calcIntervalDistance(segStart, segEnd);
     const segAvgSpeed = segmentDuration > 0 ? segDist.distanceMeters / segmentDuration : 0;
     const segAvgPace = formatPaceFromSpeed(segAvgSpeed);
 
-    const segHrPoints = segPoints.filter((p) => p.heartRate !== undefined && p.heartRate > 0);
-    const segAvgHr =
-      segHrPoints.length > 0
-        ? Math.round((segHrPoints.reduce((acc, p) => acc + p.heartRate!, 0) / segHrPoints.length) * 10) / 10
-        : 0;
-    const segMaxHr = segHrPoints.length > 0 ? Math.max(...segHrPoints.map((p) => p.heartRate!)) : 0;
+    let segWeightedHr = 0;
+    let segActiveHrSec = 0;
+    let segMaxHr = 0;
 
-    const segCadPoints = segPoints.filter((p) => p.cadence !== undefined && p.cadence > 0);
+    let segWeightedCad = 0;
+    let segActiveCadSec = 0;
+
+    for (let i = 0; i < sortedRecords.length; i++) {
+      const cur = sortedRecords[i];
+      const tCur = cur.timeOffsetSeconds ?? 0;
+      const tNext =
+        i < sortedRecords.length - 1
+          ? (sortedRecords[i + 1].timeOffsetSeconds ?? tCur + 1)
+          : Math.max(tCur + 1, segEnd);
+
+      const overlapStart = Math.max(segStart, tCur);
+      const overlapEnd = Math.min(segEnd, tNext);
+
+      if (overlapEnd > overlapStart) {
+        let activeDt = overlapEnd - overlapStart;
+        if (tNext - tCur > CONVENTIONAL_MAX_SAMPLE_GAP_SECONDS) {
+          const activeUntil = tCur + 1;
+          const activeSec =
+            Math.max(0, Math.min(overlapEnd, activeUntil) - Math.min(overlapStart, activeUntil));
+          activeDt = activeSec;
+        }
+
+        if (activeDt > 0) {
+          if (cur.heartRate !== undefined && cur.heartRate > 0) {
+            segMaxHr = Math.max(segMaxHr, cur.heartRate);
+            segWeightedHr += cur.heartRate * activeDt;
+            segActiveHrSec += activeDt;
+          }
+          if (cur.cadence !== undefined && cur.cadence > 0) {
+            segWeightedCad += cur.cadence * activeDt;
+            segActiveCadSec += activeDt;
+          }
+        }
+      }
+    }
+
+    const segAvgHr =
+      segActiveHrSec > 0 ? Math.round((segWeightedHr / segActiveHrSec) * 10) / 10 : 0;
     const segAvgCad =
-      segCadPoints.length > 0
-        ? Math.round((segCadPoints.reduce((acc, p) => acc + p.cadence!, 0) / segCadPoints.length) * 10) / 10
-        : undefined;
+      segActiveCadSec > 0 ? Math.round((segWeightedCad / segActiveCadSec) * 10) / 10 : undefined;
 
     segmentsStats.push({
       segmentIndex: s + 1,
@@ -1006,6 +1165,7 @@ export function analyzeActivityWindow(
 
   return {
     activityId,
+    hrZoneProfileUsed: profileName,
     window: {
       startOffsetSeconds,
       endOffsetSeconds,

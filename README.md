@@ -44,10 +44,16 @@ Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.co
 ## 🛠️ Katalog 25 Tools MCP
 
 > [!TIP]
-> **Konvensi Parameter**:
-> 1. **Fleksibilitas ID Aktivitas**: `activityId`, `activityIdA`, dan `activityIdB` menerima tipe angka maupun string numerik (contoh: `"24945473206"`).
-> 2. **Alias Rentang Tanggal**: Semua tool berbasis rentang tanggal mendukung pasangan parameter `startDate` & `endDate` maupun `fromDate` & `toDate` secara transparan.
+> **Konvensi Parameter & Analisis Telemetri**:
+> 1. **Fleksibilitas ID Aktivitas**: `activityId`, `activityIdA`, dan `activityIdB` menerima tipe angka maupun string numerik (contoh: `"24945473206"`). String non-numerik ditolak secara presisi di lapisan skema.
+> 2. **Aturan Rentang Tanggal**: Semua tool berbasis rentang tanggal mewajibkan **tepat satu pasang** parameter: `startDate` & `endDate` (nama utama) atau `fromDate` & `toDate` (alias). Konflik nilai antar-pasang atau tanggal mulai yang mendahului tanggal akhir ditolak dengan pesan error yang jelas.
 > 3. **Konvensi Tanggal Tidur & HRV**: Parameter `date` / `calendarDate` pada endpoint tidur dan HRV merepresentasikan **tanggal bangun pagi**, bukan tanggal mulai tidur malam (terverifikasi dari data live Garmin Connect).
+> 4. **Analisis Jendela Waktu Aktivitas (`garmin_analyze_activity_window`)**:
+>    - **Basis Waktu**: `startOffsetSeconds` dihitung relatif terhadap **elapsed time** awal aktivitas ($t=0$). Jika jendela melebihi durasi aktivitas, sistem menolak dengan pesan error eksplisit (bukan memotong data secara diam-diam).
+>    - **Penanganan Celah Rekaman**: Celah rekaman antar-sampel ($\Delta t > 15$ detik, mis. *auto-pause*) dialokasikan ke bucket *Di bawah Z1 / Rest* dan membatasi pembobotan waktu kecepatan gerak aktif.
+>    - **Interpolasi Linear Jarak**: Batas jendela dan sub-segmen dihitung menggunakan interpolasi linear jarak kumulatif sehingga jumlah jarak seluruh segmen tepat setara dengan total jarak jendela (galat diskontinuitas tanpa interpolasi maksimal satu interval sampel $\le v \cdot \Delta t$).
+>    - **Distribusi Zona HR Terbobot Waktu**: Waktu per zona dihitung berbobot $\Delta t$ dengan 6 bucket (Zona 0 "Di bawah Z1 / Rest" s.d. Zona 5). Invarian deterministik: total detik seluruh bucket selalu tepat sama dengan durasi jendela ($\sum \Delta t \equiv \text{durationSeconds}$).
+>    - **Pemilihan Profil Zona**: Memprioritaskan profil sport aktivitas (`RUNNING`), dengan fallback ke `DEFAULT`, profil kustom, atau profil standar 5 zona. Nama profil yang digunakan disertakan pada field `hrZoneProfileUsed`.
 
 | Kategori | Nama Tool | Deskripsi & Parameter |
 | :--- | :--- | :--- |
