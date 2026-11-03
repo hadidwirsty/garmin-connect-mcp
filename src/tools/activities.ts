@@ -14,6 +14,7 @@ import {
   findPersonalRecords,
 } from "../fit/analytics.js";
 import { FitTelemetryParser } from "../fit/parser.js";
+import { createActivityIdSchema } from "./schemas.js";
 import { errorResult, isApiError, successResult } from "../types/mcp.js";
 
 import type { GarminHttpClient } from "../client/garmin-client.js";
@@ -108,11 +109,19 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
         startDate: z
           .string()
           .optional()
-          .describe("Tanggal mulai pencarian (format YYYY-MM-DD)."),
+          .describe("Tanggal mulai pencarian (format YYYY-MM-DD). Nama parameter utama."),
         endDate: z
           .string()
           .optional()
-          .describe("Tanggal akhir pencarian (format YYYY-MM-DD)."),
+          .describe("Tanggal akhir pencarian (format YYYY-MM-DD). Nama parameter utama."),
+        fromDate: z
+          .string()
+          .optional()
+          .describe("Alias alternatif untuk startDate (format YYYY-MM-DD)."),
+        toDate: z
+          .string()
+          .optional()
+          .describe("Alias alternatif untuk endDate (format YYYY-MM-DD)."),
         limit: z
           .number()
           .int()
@@ -163,6 +172,8 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
       maxElevationGainM,
       startDate,
       endDate,
+      fromDate,
+      toDate,
       limit,
       start,
       sortOrder,
@@ -227,6 +238,9 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
       const maxElevation =
         maxElevationGainM !== undefined ? Math.round(maxElevationGainM) : undefined;
 
+      const effectiveStartDate = startDate ?? fromDate;
+      const effectiveEndDate = endDate ?? toDate;
+
       const res = await client.searchActivities({
         activityType,
         activitySubType,
@@ -240,8 +254,8 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
         maxDuration,
         minElevation,
         maxElevation,
-        startDate,
-        endDate,
+        startDate: effectiveStartDate,
+        endDate: effectiveEndDate,
         limit,
         start,
         sortOrder,
@@ -270,7 +284,7 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
       description:
         "Ambil detail ringkasan aktivitas spesifik: splits summary per kilometer, elevasi, average pace, cadence, heart rate, serta analisis Cardiac Drift / Aerobic Decoupling (Pw:HR / Speed:HR). Perhatian: mode 'streams' atau 'auto' mengunduh dan mengurai file biner .FIT asli Garmin (membutuhkan request API tambahan).",
       inputSchema: {
-        activityId: z.number().int().positive().describe("Garmin Activity ID unik."),
+        activityId: createActivityIdSchema("Garmin Activity ID"),
         decouplingMethod: z
           .enum(["splits", "streams", "auto"])
           .optional()
@@ -345,7 +359,7 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
       description:
         "Ambil data struktur latihan terprogram (workout intervals) yang dijalankan selama aktivitas tersebut.",
       inputSchema: {
-        activityId: z.number().int().positive().describe("Garmin Activity ID unik."),
+        activityId: createActivityIdSchema("Garmin Activity ID"),
       },
     },
     async ({ activityId }) => {
@@ -363,16 +377,8 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
       description:
         "Bandingkan dua sesi aktivitas lari secara head-to-head (pace delta, heart rate delta, cadence delta, elevation gain, efficiency factor EF, dan penilaian progres latihan).",
       inputSchema: {
-        activityIdA: z
-          .number()
-          .int()
-          .positive()
-          .describe("Garmin Activity ID sesi referensi / sesi sebelumnya (Aktivitas A)."),
-        activityIdB: z
-          .number()
-          .int()
-          .positive()
-          .describe("Garmin Activity ID sesi terbaru / sesi pembanding (Aktivitas B)."),
+        activityIdA: createActivityIdSchema("Garmin Activity ID A"),
+        activityIdB: createActivityIdSchema("Garmin Activity ID B"),
       },
     },
     async ({ activityIdA, activityIdB }) => {

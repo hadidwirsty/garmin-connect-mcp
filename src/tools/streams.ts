@@ -8,6 +8,7 @@ import { z } from "zod";
 import { defaultGarminClient } from "../client/garmin-client.js";
 import { downsampleTelemetry } from "../fit/downsampler.js";
 import { FitTelemetryParser } from "../fit/parser.js";
+import { createActivityIdSchema } from "./schemas.js";
 import { errorResult, isApiError, successResult } from "../types/mcp.js";
 
 import type { GarminHttpClient } from "../client/garmin-client.js";
@@ -24,7 +25,7 @@ export function registerStreamTools(server: McpServer, clientInstance?: GarminHt
       description:
         "Unduh file biner .FIT asli dari Garmin, ekstrak telemetri per-detik (detak jantung, cadence, Garmin Running Power, elevasi, kecepatan, GPS), dan terapkan adaptive downsampling.",
       inputSchema: {
-        activityId: z.number().int().positive().describe("Garmin Activity ID unik."),
+        activityId: createActivityIdSchema("Garmin Activity ID"),
         sampling: z
           .enum(["1s", "5s", "10s", "split"])
           .optional()

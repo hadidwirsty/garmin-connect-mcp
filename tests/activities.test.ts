@@ -332,4 +332,89 @@ describe("Activity Tools (TDD)", () => {
       expect(data.aerobicDecoupling.fallbackReason).toContain("Stream telemetri FIT tidak tersedia");
     });
   });
+
+  describe("Commit 9: Activity ID Coercion & Validation", () => {
+    it("harus menerima angka DAN string numerik untuk activityId, dan menolak 'abc' dengan pesan jelas", async () => {
+      const mockClient = new MockGarminClient() as unknown as GarminHttpClient;
+      const server = new McpServer({ name: "test-id-coercion", version: "0.2.0" });
+      registerActivityTools(server, mockClient);
+
+      const callHandler = server.server._requestHandlers.get("tools/call")!;
+
+      // 1. Terima angka murni
+      const resNum = (await callHandler({
+        method: "tools/call",
+        params: {
+          name: "garmin_get_activity_details",
+          arguments: { activityId: 24945473206, decouplingMethod: "splits" },
+        },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      expect(resNum.isError).toBeFalsy();
+
+      // 2. Terima string numerik ("24945473206")
+      const resStr = (await callHandler({
+        method: "tools/call",
+        params: {
+          name: "garmin_get_activity_details",
+          arguments: { activityId: "24945473206", decouplingMethod: "splits" },
+        },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      expect(resStr.isError).toBeFalsy();
+
+      // 3. Tolak string non-numerik ("abc") dengan pesan jelas
+      const resAbc = (await callHandler({
+        method: "tools/call",
+        params: {
+          name: "garmin_get_activity_details",
+          arguments: { activityId: "abc", decouplingMethod: "splits" },
+        },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      expect(resAbc.isError).toBe(true);
+      expect(resAbc.content[0].text).toContain("angka atau string numerik yang valid");
+    });
+
+    it("harus mengonversi string numerik pada garmin_compare_activities (activityIdA dan activityIdB)", async () => {
+      const mockClient = new MockGarminClient() as unknown as GarminHttpClient;
+      const server = new McpServer({ name: "test-compare-coercion", version: "0.2.0" });
+      registerActivityTools(server, mockClient);
+
+      const callHandler = server.server._requestHandlers.get("tools/call")!;
+
+      const res = (await callHandler({
+        method: "tools/call",
+        params: {
+          name: "garmin_compare_activities",
+          arguments: { activityIdA: "1001", activityIdB: "1002" },
+        },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      expect(res.isError).toBeFalsy();
+
+      const resAbc = (await callHandler({
+        method: "tools/call",
+        params: {
+          name: "garmin_compare_activities",
+          arguments: { activityIdA: "invalid_id", activityIdB: 1002 },
+        },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      expect(resAbc.isError).toBe(true);
+      expect(resAbc.content[0].text).toContain("angka atau string numerik yang valid");
+    });
+
+    it("garmin_search_activities harus menerima fromDate/toDate sebagai alias startDate/endDate", async () => {
+      const mockClient = new MockGarminClient() as unknown as GarminHttpClient;
+      const server = new McpServer({ name: "test-search-alias", version: "0.2.0" });
+      registerActivityTools(server, mockClient);
+
+      const callHandler = server.server._requestHandlers.get("tools/call")!;
+
+      const resAlias = (await callHandler({
+        method: "tools/call",
+        params: {
+          name: "garmin_search_activities",
+          arguments: { fromDate: "2026-10-01", toDate: "2026-10-10", limit: 5 },
+        },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      expect(resAlias.isError).toBeFalsy();
+    });
+  });
 });

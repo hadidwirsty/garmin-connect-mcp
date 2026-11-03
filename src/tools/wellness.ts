@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { defaultGarminClient } from "../client/garmin-client.js";
 import { countInclusiveDays } from "../client/range.js";
+import { dateRangeSchemaProps, resolveDateRange } from "./schemas.js";
 import { errorResult, isApiError, successResult } from "../types/mcp.js";
 
 import type { GarminHttpClient } from "../client/garmin-client.js";
@@ -21,7 +22,7 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Get Daily Wellness Snapshot",
       description:
-        "Ambil rangkuman komposit kesiapan fisik dan pemulihan harian (Body Battery, Sleep Stages & Score, Overnight HRV, Daily Stress, dan Resting HR) untuk 1 tanggal kalender.",
+        "Ambil rangkuman komposit kesiapan fisik dan pemulihan harian (Body Battery, Sleep Stages & Score, Overnight HRV, Daily Stress, dan Resting HR) untuk 1 tanggal kalender. Konvensi tanggal Garmin: calendarDate mengacu pada tanggal bangun/pagi hari (terbukti dari data nyata di mana sesi tidur malam dikaitkan dengan tanggal bangun pagi berikutnya).",
       inputSchema: {
         date: z
           .string()
@@ -116,7 +117,7 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Get Sleep Details",
       description:
-        "Ambil rincian tidur mendalam Garmin Firstbeat: tahapan tidur (Deep, Light, REM, Awake), skor tidur, waktu tidur, dan sleep need.",
+        "Ambil rincian tidur mendalam Garmin Firstbeat: tahapan tidur (Deep, Light, REM, Awake), skor tidur, waktu tidur, dan sleep need. Konvensi tanggal: calendarDate mengacu pada tanggal bangun/pagi hari (terbukti dari data nyata: tidur yang dimulai malam hari dikaitkan dengan tanggal saat bangun tidur).",
       inputSchema: {
         date: z.string().describe("Tanggal kalender (format YYYY-MM-DD)."),
       },
@@ -134,15 +135,16 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Get Body Battery",
       description:
-        "Ambil laporan fluktuasi tingkat energi Body Battery (pengisian, pengurasan, dan pembacaan intraday berkala).",
+        "Ambil laporan fluktuasi tingkat energi Body Battery (pengisian, pengurasan, dan pembacaan intraday berkala). Menerima startDate/endDate (nama utama) atau fromDate/toDate (alias).",
       inputSchema: {
-        startDate: z.string().describe("Tanggal mulai (YYYY-MM-DD)."),
-        endDate: z.string().describe("Tanggal akhir (YYYY-MM-DD)."),
+        ...dateRangeSchemaProps,
         chunks: z.number().int().positive().optional().describe("Jumlah chunk pembagian waktu harian."),
       },
     },
-    async ({ startDate, endDate, chunks }) => {
-      const res = await client.getBodyBattery(startDate, endDate, chunks);
+    async (args) => {
+      const resolved = resolveDateRange(args);
+      if ("error" in resolved) return errorResult(resolved.error);
+      const res = await client.getBodyBattery(resolved.start, resolved.end, args.chunks);
       if (isApiError(res)) return errorResult(res.message);
       return successResult(res.data);
     },
@@ -154,7 +156,7 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Get HRV Data",
       description:
-        "Ambil status Heart Rate Variability (HRV) semalam, nilai rata-rata rMSSD, garis dasar (baseline 7-hari), dan status keseimbangan.",
+        "Ambil status Heart Rate Variability (HRV) semalam, nilai rata-rata rMSSD, garis dasar (baseline 7-hari), dan status keseimbangan untuk 1 tanggal kalender. Konvensi tanggal: calendarDate mengacu pada pagi hari saat bangun tidur (terbukti dari data nyata: rekaman HRV semalam dikaitkan dengan tanggal bangun pagi).",
       inputSchema: {
         date: z.string().describe("Tanggal kalender (YYYY-MM-DD)."),
       },
@@ -276,14 +278,15 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Get Sleep Summaries Range",
       description:
-        "Ambil ringkasan tidur dalam rentang tanggal tertentu (hingga maksimal 31 hari).",
+        "Ambil ringkasan tidur dalam rentang tanggal tertentu (hingga maksimal 31 hari per request). Menerima startDate/endDate (nama utama) atau fromDate/toDate (alias). Konvensi tanggal: calendarDate mengacu pada tanggal bangun tidur (terbukti dari data nyata).",
       inputSchema: {
-        startDate: z.string().describe("Tanggal mulai (YYYY-MM-DD)."),
-        endDate: z.string().describe("Tanggal akhir (YYYY-MM-DD)."),
+        ...dateRangeSchemaProps,
       },
     },
-    async ({ startDate, endDate }) => {
-      const res = await client.getSleepSummariesRange(startDate, endDate);
+    async (args) => {
+      const resolved = resolveDateRange(args);
+      if ("error" in resolved) return errorResult(resolved.error);
+      const res = await client.getSleepSummariesRange(resolved.start, resolved.end);
       if (isApiError(res)) return errorResult(res.message);
       return successResult(res.data);
     },
@@ -295,14 +298,15 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Get HRV Range",
       description:
-        "Ambil riwayat status HRV harian dalam rentang tanggal untuk melihat tren pemulihan mingguan.",
+        "Ambil riwayat status HRV harian dalam rentang tanggal untuk melihat tren pemulihan mingguan. Menerima startDate/endDate (nama utama) atau fromDate/toDate (alias). Konvensi tanggal: calendarDate mengacu pada tanggal bangun tidur (terbukti dari data nyata).",
       inputSchema: {
-        fromDate: z.string().describe("Tanggal mulai (YYYY-MM-DD)."),
-        toDate: z.string().describe("Tanggal akhir (YYYY-MM-DD)."),
+        ...dateRangeSchemaProps,
       },
     },
-    async ({ fromDate, toDate }) => {
-      const res = await client.getHrvRange(fromDate, toDate);
+    async (args) => {
+      const resolved = resolveDateRange(args);
+      if ("error" in resolved) return errorResult(resolved.error);
+      const res = await client.getHrvRange(resolved.start, resolved.end);
       if (isApiError(res)) return errorResult(res.message);
       return successResult(res.data);
     },
@@ -314,14 +318,15 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Get Stress Range",
       description:
-        "Ambil riwayat level stres harian dalam rentang tanggal (maksimal 28 hari).",
+        "Ambil riwayat level stres harian dalam rentang tanggal (maksimal 28 hari per request). Menerima startDate/endDate (nama utama) atau fromDate/toDate (alias).",
       inputSchema: {
-        startDate: z.string().describe("Tanggal mulai (YYYY-MM-DD)."),
-        endDate: z.string().describe("Tanggal akhir (YYYY-MM-DD)."),
+        ...dateRangeSchemaProps,
       },
     },
-    async ({ startDate, endDate }) => {
-      const res = await client.getStressRange(startDate, endDate);
+    async (args) => {
+      const resolved = resolveDateRange(args);
+      if ("error" in resolved) return errorResult(resolved.error);
+      const res = await client.getStressRange(resolved.start, resolved.end);
       if (isApiError(res)) return errorResult(res.message);
       return successResult(res.data);
     },
@@ -333,14 +338,15 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Get Weight Data Range",
       description:
-        "Ambil riwayat berat badan harian dan indeks massa tubuh (BMI) dalam rentang tanggal. Bila rentang tanggal dipecah menjadi beberapa chunk (multi-chunk), field agregat rata-rata ditandai dengan aggregatesAvailable: false dan catatan penjelas, sedangkan ringkasan harian tetap digabungkan secara lengkap.",
+        "Ambil riwayat berat badan harian dan indeks massa tubuh (BMI) dalam rentang tanggal. Menerima startDate/endDate (nama utama) atau fromDate/toDate (alias). Bila rentang tanggal dipecah menjadi beberapa chunk (multi-chunk), field agregat rata-rata ditandai dengan aggregatesAvailable: false dan catatan penjelas, sedangkan ringkasan harian tetap digabungkan secara lengkap.",
       inputSchema: {
-        startDate: z.string().describe("Tanggal mulai (YYYY-MM-DD)."),
-        endDate: z.string().describe("Tanggal akhir (YYYY-MM-DD)."),
+        ...dateRangeSchemaProps,
       },
     },
-    async ({ startDate, endDate }) => {
-      const res = await client.getWeightRange(startDate, endDate);
+    async (args) => {
+      const resolved = resolveDateRange(args);
+      if ("error" in resolved) return errorResult(resolved.error);
+      const res = await client.getWeightRange(resolved.start, resolved.end);
       if (isApiError(res)) return errorResult(res.message);
       return successResult(res.data);
     },
@@ -352,14 +358,15 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Get Daily Steps Range",
       description:
-        "Ambil riwayat data langkah kaki harian: total langkah (steps), total jarak tempuh (totalDistance dalam satuan meter), dan target langkah harian (stepGoal dalam satuan steps) untuk rentang tanggal tertentu (format YYYY-MM-DD). Batas resmi Garmin OpenAPI adalah 28 hari per request; rentang tanggal yang lebih panjang akan dipecah dan digabungkan secara otomatis.",
+        "Ambil riwayat data langkah kaki harian: total langkah (steps), total jarak tempuh (totalDistance dalam satuan meter), dan target langkah harian (stepGoal dalam satuan steps) untuk rentang tanggal tertentu (format YYYY-MM-DD). Menerima startDate/endDate (nama utama) atau fromDate/toDate (alias). Batas resmi Garmin OpenAPI adalah 28 hari per request; rentang tanggal yang lebih panjang akan dipecah dan digabungkan secara otomatis.",
       inputSchema: {
-        startDate: z.string().describe("Tanggal mulai pencarian (format YYYY-MM-DD)."),
-        endDate: z.string().describe("Tanggal akhir pencarian (format YYYY-MM-DD)."),
+        ...dateRangeSchemaProps,
       },
     },
-    async ({ startDate, endDate }) => {
-      const res = await client.getStepsRange(startDate, endDate);
+    async (args) => {
+      const resolved = resolveDateRange(args);
+      if ("error" in resolved) return errorResult(resolved.error);
+      const res = await client.getStepsRange(resolved.start, resolved.end);
       if (isApiError(res)) return errorResult(res.message);
       return successResult(res.data);
     },
@@ -371,14 +378,15 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Get Daily Hydration Range",
       description:
-        "Ambil riwayat konsumsi cairan dan hidrasi harian: asupan air (valueInML), target hidrasi (goalInML), cairan hilang lewat keringat (sweatLossInML), dan asupan saat aktivitas (activityIntakeInML) dalam satuan mililiter (mL) untuk rentang tanggal tertentu (format YYYY-MM-DD). Batas resmi Garmin OpenAPI adalah 31 hari per request; rentang tanggal yang lebih panjang akan dipecah dan digabungkan secara otomatis.",
+        "Ambil riwayat konsumsi cairan dan hidrasi harian: asupan air (valueInML), target hidrasi (goalInML), cairan hilang lewat keringat (sweatLossInML), dan asupan saat aktivitas (activityIntakeInML) dalam satuan mililiter (mL) untuk rentang tanggal tertentu (format YYYY-MM-DD). Menerima startDate/endDate (nama utama) atau fromDate/toDate (alias). Batas resmi Garmin OpenAPI adalah 31 hari per request; rentang tanggal yang lebih panjang akan dipecah dan digabungkan secara otomatis.",
       inputSchema: {
-        startDate: z.string().describe("Tanggal mulai pencarian (format YYYY-MM-DD)."),
-        endDate: z.string().describe("Tanggal akhir pencarian (format YYYY-MM-DD)."),
+        ...dateRangeSchemaProps,
       },
     },
-    async ({ startDate, endDate }) => {
-      const res = await client.getHydrationRange(startDate, endDate);
+    async (args) => {
+      const resolved = resolveDateRange(args);
+      if ("error" in resolved) return errorResult(resolved.error);
+      const res = await client.getHydrationRange(resolved.start, resolved.end);
       if (isApiError(res)) return errorResult(res.message);
       return successResult(res.data);
     },
@@ -390,10 +398,9 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Get Daily Summaries Range V2",
       description:
-        "Ambil ringkasan metrik kesehatan harian pengguna (User Daily Summaries V2) untuk rentang tanggal tertentu (format YYYY-MM-DD). Batas resmi Garmin OpenAPI adalah 365 hari (1 tahun) per request; rentang tanggal yang lebih panjang akan dipecah dan digabungkan secara otomatis. Default mode 'compact' menyajikan field inti dari skema resmi OpenAPI UserDailySummaryV2DTO (tanpa field uuid internal agar hemat token): calendarDate, movement (totalSteps, stepGoal, totalDistanceMeters), calories (totalKilocalories, activeKilocalories, restingKilocalories), heartRate (restingHeartRate, minHeartRate, maxHeartRate), stress (averageStressLevel, maxStressLevel, qualifier), dan bodyBattery (chargedValue, drainedValue, minValue, maxValue). Mode 'full' menyediakan seluruh payload data mentah namun dibatasi maksimal 31 hari per query.",
+        "Ambil ringkasan metrik kesehatan harian pengguna (User Daily Summaries V2) untuk rentang tanggal tertentu (format YYYY-MM-DD). Menerima startDate/endDate (nama utama) atau fromDate/toDate (alias). Batas resmi Garmin OpenAPI adalah 365 hari (1 tahun) per request; rentang tanggal yang lebih panjang akan dipecah dan digabungkan secara otomatis. Default mode 'compact' menyajikan field inti dari skema resmi OpenAPI UserDailySummaryV2DTO (tanpa field uuid internal agar hemat token): calendarDate, movement (totalSteps, stepGoal, totalDistanceMeters), calories (totalKilocalories, activeKilocalories, restingKilocalories), heartRate (restingHeartRate, minHeartRate, maxHeartRate), stress (averageStressLevel, maxStressLevel, qualifier), dan bodyBattery (chargedValue, drainedValue, minValue, maxValue). Mode 'full' menyediakan seluruh payload data mentah namun dibatasi maksimal 31 hari per query.",
       inputSchema: {
-        startDate: z.string().describe("Tanggal mulai pencarian (format YYYY-MM-DD)."),
-        endDate: z.string().describe("Tanggal akhir pencarian (format YYYY-MM-DD)."),
+        ...dateRangeSchemaProps,
         mode: z
           .enum(["compact", "full"])
           .optional()
@@ -403,15 +410,19 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
           ),
       },
     },
-    async ({ startDate, endDate, mode }) => {
-      const days = countInclusiveDays(startDate, endDate);
+    async (args) => {
+      const resolved = resolveDateRange(args);
+      if ("error" in resolved) return errorResult(resolved.error);
+      const mode = args.mode ?? "compact";
+
+      const days = countInclusiveDays(resolved.start, resolved.end);
       if (mode === "full" && days > 31) {
         return errorResult(
           "Mode 'full' hanya diizinkan untuk rentang maksimal 31 hari. Untuk rentang hingga 1 tahun, gunakan mode default 'compact'.",
         );
       }
 
-      const res = await client.getDailySummariesV2(startDate, endDate);
+      const res = await client.getDailySummariesV2(resolved.start, resolved.end);
       if (isApiError(res)) return errorResult(res.message);
 
       const items = res.data?.data ?? [];
@@ -486,14 +497,19 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Get Wellness Activities Range",
       description:
-        "Ambil riwayat ringkasan aktivitas kebugaran dan relaksasi harian (Wellness Activities seperti jalan santai, latihan pernapasan/breathwork, pilates, yoga, dsb.) dalam rentang tanggal inklusif dari fromDate hingga untilDate (format YYYY-MM-DD). Menggunakan strategi adaptif penuh tanpa pra-pemecahan, dan secara otomatis membelah dua rentang bila server merespons kode 400.",
+        "Ambil riwayat ringkasan aktivitas kebugaran dan relaksasi harian (Wellness Activities seperti jalan santai, latihan pernapasan/breathwork, pilates, yoga, dsb.) dalam rentang tanggal inklusif (format YYYY-MM-DD). Menerima startDate/endDate (nama utama) atau fromDate/toDate/untilDate (alias). Menggunakan strategi adaptif penuh tanpa pra-pemecahan, dan secara otomatis membelah dua rentang bila server merespons kode 400.",
       inputSchema: {
-        fromDate: z.string().describe("Tanggal mulai pencarian inklusif (format YYYY-MM-DD)."),
-        untilDate: z.string().describe("Tanggal akhir pencarian inklusif (format YYYY-MM-DD)."),
+        ...dateRangeSchemaProps,
+        untilDate: z
+          .string()
+          .optional()
+          .describe("Alias alternatif untuk endDate/toDate (format YYYY-MM-DD)."),
       },
     },
-    async ({ fromDate, untilDate }) => {
-      const res = await client.getWellnessActivitiesRange(fromDate, untilDate);
+    async (args) => {
+      const resolved = resolveDateRange(args);
+      if ("error" in resolved) return errorResult(resolved.error);
+      const res = await client.getWellnessActivitiesRange(resolved.start, resolved.end);
       if (isApiError(res)) return errorResult(res.message);
       return successResult(res.data);
     },

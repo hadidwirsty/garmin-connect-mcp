@@ -170,4 +170,99 @@ describe("Wellness Tools (TDD)", () => {
     expect(parsed[0].activityUuid).toBe("mock-wellness-uuid-1");
     expect(parsed[0].activityName).toBe("Morning Walk");
   });
+
+  describe("Commit 9: Date Range Aliases across all range tools", () => {
+    it("harus menerima startDate/endDate DAN fromDate/toDate untuk semua tool rentang", async () => {
+      const server = new McpServer({ name: "test-aliases", version: "0.2.0" });
+      const mockClient = new MockGarminClient() as unknown as GarminHttpClient;
+      registerWellnessTools(server, mockClient);
+
+      const callHandler = server.server._requestHandlers.get("tools/call")!;
+
+      const rangeTools = [
+        "garmin_get_sleep_summaries_range",
+        "garmin_get_hrv_range",
+        "garmin_get_body_battery",
+        "garmin_get_stress_range",
+        "garmin_get_weight_data",
+        "garmin_get_steps_range",
+        "garmin_get_hydration_range",
+        "garmin_get_daily_summaries_range",
+        "garmin_get_wellness_activities_range",
+      ];
+
+      for (const toolName of rangeTools) {
+        // 1. Panggil dengan startDate & endDate
+        const resPrimary = (await callHandler({
+          method: "tools/call",
+          params: {
+            name: toolName,
+            arguments: { startDate: "2026-10-01", endDate: "2026-10-05" },
+          },
+        })) as { isError?: boolean; content: Array<{ text: string }> };
+        expect(resPrimary.isError, `Gagal pada ${toolName} dengan startDate/endDate`).toBeFalsy();
+
+        // 2. Panggil dengan alias fromDate & toDate
+        const resAlias = (await callHandler({
+          method: "tools/call",
+          params: {
+            name: toolName,
+            arguments: { fromDate: "2026-10-01", toDate: "2026-10-05" },
+          },
+        })) as { isError?: boolean; content: Array<{ text: string }> };
+        expect(resAlias.isError, `Gagal pada ${toolName} dengan fromDate/toDate`).toBeFalsy();
+
+        // Hasil kedua pemanggilan harus ekuivalen
+        expect(resAlias.content[0].text).toEqual(resPrimary.content[0].text);
+
+        // 3. Panggil tanpa parameter tanggal harus ditolak dengan error yang jelas
+        const resMissing = (await callHandler({
+          method: "tools/call",
+          params: {
+            name: toolName,
+            arguments: {},
+          },
+        })) as { isError?: boolean; content: Array<{ text: string }> };
+        expect(resMissing.isError, `Seharusnya error saat missing dates pada ${toolName}`).toBe(true);
+        expect(resMissing.content[0].text).toContain("rentang tanggal");
+      }
+
+      // Khusus garmin_get_wellness_activities_range: juga terima untilDate
+      const resUntil = (await callHandler({
+        method: "tools/call",
+        params: {
+          name: "garmin_get_wellness_activities_range",
+          arguments: { fromDate: "2026-10-01", untilDate: "2026-10-05" },
+        },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      expect(resUntil.isError).toBeFalsy();
+    });
+
+    it("deskripsi tool tidur dan HRV harus mencantumkan konvensi tanggal terbukti dari data nyata", () => {
+      const server = new McpServer({ name: "test-desc", version: "0.2.0" });
+      const mockClient = new MockGarminClient() as unknown as GarminHttpClient;
+      registerWellnessTools(server, mockClient);
+
+      const registered = (
+        server as unknown as {
+          _registeredTools: Record<string, { description?: string }>;
+        }
+      )._registeredTools;
+
+      const sleepAndHrvTools = [
+        "garmin_get_daily_wellness_snapshot",
+        "garmin_get_sleep_details",
+        "garmin_get_sleep_summaries_range",
+        "garmin_get_hrv_data",
+        "garmin_get_hrv_range",
+      ];
+
+      for (const name of sleepAndHrvTools) {
+        const desc = registered[name].description ?? "";
+        expect(desc).toContain("calendarDate");
+        expect(desc).toContain("tanggal bangun");
+        expect(desc).toContain("terbukti dari data nyata");
+      }
+    });
+  });
 });
