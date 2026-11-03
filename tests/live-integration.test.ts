@@ -2,8 +2,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { GarminHttpClient } from "../src/client/garmin-client.js";
 import { config } from "../src/config.js";
-import { findPersonalRecords } from "../src/fit/analytics.js";
+import { analyzeActivityWindow, findPersonalRecords } from "../src/fit/analytics.js";
 import { FitTelemetryParser } from "../src/fit/parser.js";
+import { isApiError } from "../src/types/mcp.js";
 
 import type { ApiResult } from "../src/types/mcp.js";
 
@@ -161,5 +162,76 @@ describe("Live Running Science Integration", () => {
       expect(parsed.vo2MaxExact!).toBeGreaterThanOrEqual(20);
       expect(parsed.vo2MaxExact!).toBeLessThanOrEqual(85);
     }
+  }, 30000);
+
+  it("harus menganalisis jendela seluruh aktivitas lari terbaru dan mematuhi seluruh invarian deterministik", async () => {
+    const client = new GarminHttpClient({ isSandbox: false });
+    const searchRes = await client.searchActivities({
+      activityType: "running",
+      limit: 1,
+    });
+    assertLiveSuccess(searchRes, "searchActivities(running, limit=1)");
+    expect(searchRes.data.length).toBeGreaterThan(0);
+
+    const latestAct = searchRes.data[0];
+
+    const [fitRes, detailsRes, zonesRes] = await Promise.all([
+      client.downloadActivityFit(latestAct.activityId),
+      client.getActivityDetails(latestAct.activityId),
+      client.getHeartRateZones(),
+    ]);
+
+    assertLiveSuccess(fitRes, `downloadActivityFit(${latestAct.activityId})`);
+    assertLiveSuccess(detailsRes, `getActivityDetails(${latestAct.activityId})`);
+
+    const parsed = FitTelemetryParser.parse(fitRes.data);
+    expect(parsed.records.length).toBeGreaterThan(0);
+
+    const records = parsed.records;
+    const tMin = records[0].timeOffsetSeconds ?? 0;
+    const tMax = records[records.length - 1].timeOffsetSeconds ?? 0;
+    const durationSeconds = tMax - tMin;
+    expect(durationSeconds).toBeGreaterThan(0);
+
+    const zonesData = isApiError(zonesRes) ? undefined : zonesRes.data;
+
+    // Analisis jendela = seluruh aktivitas dengan 3 segmen
+    const windowResult = analyzeActivityWindow(records, {
+      activityId: latestAct.activityId,
+      startOffsetSeconds: tMin,
+      durationSeconds,
+      segments: 3,
+      heartRateZones: zonesData,
+    });
+
+    // 1. Invarian: jumlah jarak segmen == jarak total jendela (toleransi kecil pembulatan)
+    const sumSegmentDist = windowResult.segments.reduce((acc, s) => acc + s.distanceMeters, 0);
+    expect(Math.abs(sumSegmentDist - windowResult.metrics.distanceMeters)).toBeLessThanOrEqual(0.5);
+
+    // 2. Invarian: jumlah detik zona == durasi jendela
+    const sumZoneSeconds = windowResult.timeInHrZones.reduce((acc, z) => acc + z.timeSeconds, 0);
+    expect(sumZoneSeconds).toBe(durationSeconds);
+
+    // 3. Invarian: HR rata-rata di antara HR terendah dan tertinggi pada sampel aktif
+    const activeHrSamples = records
+      .filter((p) => p.heartRate !== undefined && p.heartRate > 0)
+      .map((p) => p.heartRate!);
+    if (activeHrSamples.length > 0) {
+      const minObservedHr = Math.min(...activeHrSamples);
+      const maxObservedHr = Math.max(...activeHrSamples);
+      expect(windowResult.metrics.averageHeartRate).toBeGreaterThanOrEqual(minObservedHr);
+      expect(windowResult.metrics.averageHeartRate).toBeLessThanOrEqual(maxObservedHr);
+    }
+
+    // 4. Invarian: jarak total sesuai jarak dari getActivityDetails dalam batas toleransi wajar (< 5% atau < 50m)
+    const detailsObj = (detailsRes.data ?? {}) as Record<string, unknown>;
+    const summaryDTO = (detailsObj.summaryDTO ?? {}) as Record<string, unknown>;
+    const detailsDistance = Number(detailsObj.distance ?? summaryDTO.distance ?? latestAct.distance);
+    expect(Number.isFinite(detailsDistance)).toBe(true);
+
+    const windowDistance = windowResult.metrics.distanceMeters;
+    const distDiff = Math.abs(windowDistance - detailsDistance);
+    const maxAllowedDiff = Math.max(50, detailsDistance * 0.05);
+    expect(distDiff).toBeLessThanOrEqual(maxAllowedDiff);
   }, 30000);
 });
