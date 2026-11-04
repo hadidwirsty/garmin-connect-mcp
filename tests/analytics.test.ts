@@ -575,9 +575,10 @@ describe("Fit Analytics & Running Science (TDD)", () => {
       expect(result.timeInHrZones[5].timeSeconds).toBe(240);
       expect(result.timeInHrZones[5].percentage).toBe(33.3);
 
-      // Invarian Poin 3b: jumlah detik semua bucket == durasi jendela
+      // Invarian: jumlah detik semua zona + unrecordedSeconds == durasi jendela
+      expect(result.unrecordedSeconds).toBe(0);
       const sumZoneSeconds = result.timeInHrZones.reduce((sum, z) => sum + z.timeSeconds, 0);
-      expect(sumZoneSeconds).toBe(720);
+      expect(sumZoneSeconds + result.unrecordedSeconds).toBe(720);
 
       // 4. Statistik Per Segmen (3 segmen @ 240 detik)
       expect(result.segments).toHaveLength(3);
@@ -674,28 +675,57 @@ describe("Fit Analytics & Running Science (TDD)", () => {
       expect(result.segments[0].distanceMeters + result.segments[1].distanceMeters).toBe(100);
     });
 
-    it("harus menangani jeda rekaman (gap > 15 detik) dan mengalokasikannya ke bucket di bawah Z1", () => {
-      // Sampel dengan jeda 60 detik (auto-pause) dari t=10 ke t=70
-      const stream: TelemetryPoint[] = [
-        { timestamp: 1700000000000, timeOffsetSeconds: 0, distanceMeters: 0, speed: 3, heartRate: 140 },
-        { timestamp: 1700000010000, timeOffsetSeconds: 10, distanceMeters: 30, speed: 3, heartRate: 140 },
-        { timestamp: 1700000070000, timeOffsetSeconds: 70, distanceMeters: 30, speed: 3, heartRate: 140 },
-        { timestamp: 1700000080000, timeOffsetSeconds: 80, distanceMeters: 60, speed: 3, heartRate: 140 },
-      ];
+    it("harus mencatat jeda rekaman ke unrecordedSeconds (bukan ke Zona 0) dan mematuhi invarian jumlah zona + unrecorded == durasi", () => {
+      // Rekaman sintetis dengan jeda 5 menit (300 detik) di tengah:
+      // t = 0..120: lari normal (120 detik, HR 155 bpm / Zone 3)
+      // t = 120 -> 420: jeda rekaman auto-pause 5 menit (300 detik gap)
+      // t = 420..600: lari normal (180 detik, HR 160 bpm / Zone 3)
+      const stream: TelemetryPoint[] = [];
 
-      // Jendela mencakup jeda: t=0 s.d. 80 (durasi 80 detik)
+      for (let t = 0; t <= 120; t++) {
+        stream.push({
+          timestamp: 1700000000000 + t * 1000,
+          timeOffsetSeconds: t,
+          distanceMeters: t * 3.0,
+          speed: 3.0,
+          heartRate: 155,
+        });
+      }
+
+      // Melompat 300 detik (5 menit jeda auto-pause)
+      const distAtPause = 120 * 3.0;
+      for (let t = 420; t <= 600; t++) {
+        stream.push({
+          timestamp: 1700000000000 + t * 1000,
+          timeOffsetSeconds: t,
+          distanceMeters: distAtPause + (t - 420) * 3.0,
+          speed: 3.0,
+          heartRate: 160,
+        });
+      }
+
+      // Analisis jendela seluruh 600 detik (10 menit)
       const result = analyzeActivityWindow(stream, {
         startOffsetSeconds: 0,
-        durationSeconds: 80,
+        durationSeconds: 600,
+        segments: 3,
+        heartRateZones: mockZones,
       });
 
-      // Total detik semua zona harus tetap sama dengan durasi jendela (80 detik)
-      const totalSec = result.timeInHrZones.reduce((sum, z) => sum + z.timeSeconds, 0);
-      expect(totalSec).toBe(80);
+      // 1. Celah jeda 300s (dikurangi 1s sampel aktif di t=120) = 299s unrecordedSeconds
+      expect(result.unrecordedSeconds).toBe(299);
 
-      // Waktu jeda (gap 60s - 1s aktif = 59s) masuk ke bucket 0 ("Di bawah Z1 / Rest")
+      // 2. Waktu jeda TIDAK boleh masuk ke bucket Zona 0 ("Di bawah Z1 / Rest")
       const belowZ1 = result.timeInHrZones.find((z) => z.zoneNumber === 0);
-      expect(belowZ1?.timeSeconds).toBeGreaterThanOrEqual(59);
+      expect(belowZ1?.timeSeconds).toBe(0);
+
+      // 3. Invarian Baru Poin 2: jumlah detik semua zona + unrecordedSeconds == durasi jendela
+      const sumZoneSeconds = result.timeInHrZones.reduce((sum, z) => sum + z.timeSeconds, 0);
+      expect(sumZoneSeconds + result.unrecordedSeconds).toBe(600);
+
+      // 4. Invarian per-segmen juga harus konsisten
+      const sumSegUnrecorded = result.segments.reduce((sum, s) => sum + s.unrecordedSeconds, 0);
+      expect(sumSegUnrecorded).toBe(result.unrecordedSeconds);
     });
 
     it("harus melempar error jelas bila jendela waktu melampaui akhir durasi aktivitas (3e)", () => {

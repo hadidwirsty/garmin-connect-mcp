@@ -208,9 +208,9 @@ describe("Live Running Science Integration", () => {
     const sumSegmentDist = windowResult.segments.reduce((acc, s) => acc + s.distanceMeters, 0);
     expect(Math.abs(sumSegmentDist - windowResult.metrics.distanceMeters)).toBeLessThanOrEqual(0.5);
 
-    // 2. Invarian: jumlah detik zona == durasi jendela
+    // 2. Invarian: jumlah detik semua zona + unrecordedSeconds == durasi jendela
     const sumZoneSeconds = windowResult.timeInHrZones.reduce((acc, z) => acc + z.timeSeconds, 0);
-    expect(sumZoneSeconds).toBe(durationSeconds);
+    expect(sumZoneSeconds + windowResult.unrecordedSeconds).toBe(durationSeconds);
 
     // 3. Invarian: HR rata-rata di antara HR terendah dan tertinggi pada sampel aktif
     const activeHrSamples = records
@@ -223,7 +223,7 @@ describe("Live Running Science Integration", () => {
       expect(windowResult.metrics.averageHeartRate).toBeLessThanOrEqual(maxObservedHr);
     }
 
-    // 4. Invarian: jarak total sesuai jarak dari getActivityDetails dalam batas toleransi wajar (< 5% atau < 50m)
+    // 4. Invarian: jarak total sesuai jarak dari getActivityDetails dalam batas toleransi ketat (1%)
     const detailsObj = (detailsRes.data ?? {}) as Record<string, unknown>;
     const summaryDTO = (detailsObj.summaryDTO ?? {}) as Record<string, unknown>;
     const detailsDistance = Number(detailsObj.distance ?? summaryDTO.distance ?? latestAct.distance);
@@ -231,7 +231,10 @@ describe("Live Running Science Integration", () => {
 
     const windowDistance = windowResult.metrics.distanceMeters;
     const distDiff = Math.abs(windowDistance - detailsDistance);
-    const maxAllowedDiff = Math.max(50, detailsDistance * 0.05);
-    expect(distDiff).toBeLessThanOrEqual(maxAllowedDiff);
+    const maxAllowedDiff = detailsDistance * 0.01; // toleransi ketat 1%
+    expect(
+      distDiff,
+      `Selisih jarak (${distDiff.toFixed(2)}m) melebihi batas 1% (${maxAllowedDiff.toFixed(2)}m) dari total lari`,
+    ).toBeLessThanOrEqual(maxAllowedDiff);
   }, 30000);
 });

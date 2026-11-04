@@ -166,6 +166,7 @@ export interface ActivityWindowSegment {
   startOffsetSeconds: number;
   endOffsetSeconds: number;
   durationSeconds: number;
+  unrecordedSeconds: number;
   distanceMeters: number;
   distanceCalculation: "kumulatif" | "pendekatan";
   averageSpeedMps: number;
@@ -188,6 +189,7 @@ export interface ActivityWindowMetrics {
 export interface ActivityWindowResult {
   activityId?: number;
   hrZoneProfileUsed: string;
+  unrecordedSeconds: number;
   window: {
     startOffsetSeconds: number;
     endOffsetSeconds: number;

@@ -993,6 +993,7 @@ export function analyzeActivityWindow(
     zoneTimes.set(z, 0);
   }
 
+  let totalUnrecordedSeconds = 0;
   let totalWeightedHr = 0;
   let totalActiveHrSeconds = 0;
   let maxHr = 0;
@@ -1027,7 +1028,8 @@ export function analyzeActivityWindow(
       }
 
       if (gapDt > 0) {
-        zoneTimes.set(0, (zoneTimes.get(0) ?? 0) + gapDt);
+        // Celah rekaman (auto-pause) dicatat sebagai unrecordedSeconds, BUKAN di bawah Z1 (HR tidak diketahui saat jeda)
+        totalUnrecordedSeconds += gapDt;
       }
 
       if (activeDt > 0) {
@@ -1105,6 +1107,7 @@ export function analyzeActivityWindow(
     let segWeightedHr = 0;
     let segActiveHrSec = 0;
     let segMaxHr = 0;
+    let segUnrecordedSec = 0;
 
     let segWeightedCad = 0;
     let segActiveCadSec = 0;
@@ -1127,6 +1130,7 @@ export function analyzeActivityWindow(
           const activeSec =
             Math.max(0, Math.min(overlapEnd, activeUntil) - Math.min(overlapStart, activeUntil));
           activeDt = activeSec;
+          segUnrecordedSec += (overlapEnd - overlapStart) - activeDt;
         }
 
         if (activeDt > 0) {
@@ -1153,6 +1157,7 @@ export function analyzeActivityWindow(
       startOffsetSeconds: segStart,
       endOffsetSeconds: segEnd,
       durationSeconds: segmentDuration,
+      unrecordedSeconds: segUnrecordedSec,
       distanceMeters: segDist.distanceMeters,
       distanceCalculation: segDist.distanceCalculation,
       averageSpeedMps: Math.round(segAvgSpeed * 100) / 100,
@@ -1166,6 +1171,7 @@ export function analyzeActivityWindow(
   return {
     activityId,
     hrZoneProfileUsed: profileName,
+    unrecordedSeconds: totalUnrecordedSeconds,
     window: {
       startOffsetSeconds,
       endOffsetSeconds,

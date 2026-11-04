@@ -50,9 +50,9 @@ Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.co
 > 3. **Konvensi Tanggal Tidur & HRV**: Parameter `date` / `calendarDate` pada endpoint tidur dan HRV merepresentasikan **tanggal bangun pagi**, bukan tanggal mulai tidur malam (terverifikasi dari data live Garmin Connect).
 > 4. **Analisis Jendela Waktu Aktivitas (`garmin_analyze_activity_window`)**:
 >    - **Basis Waktu**: `startOffsetSeconds` dihitung relatif terhadap **elapsed time** awal aktivitas ($t=0$). Jika jendela melebihi durasi aktivitas, sistem menolak dengan pesan error eksplisit (bukan memotong data secara diam-diam).
->    - **Penanganan Celah Rekaman**: Celah rekaman antar-sampel ($\Delta t > 15$ detik, mis. *auto-pause*) dialokasikan ke bucket *Di bawah Z1 / Rest* dan membatasi pembobotan waktu kecepatan gerak aktif.
+>    - **Penanganan Celah Rekaman**: Celah rekaman antar-sampel ($\Delta t > 15$ detik, mis. *auto-pause*) dialokasikan ke field `unrecordedSeconds` (karena detak jantung tidak diketahui saat jeda) dan membatasi pembobotan waktu kecepatan gerak aktif.
 >    - **Interpolasi Linear Jarak**: Batas jendela dan sub-segmen dihitung menggunakan interpolasi linear jarak kumulatif sehingga jumlah jarak seluruh segmen tepat setara dengan total jarak jendela (galat diskontinuitas tanpa interpolasi maksimal satu interval sampel $\le v \cdot \Delta t$).
->    - **Distribusi Zona HR Terbobot Waktu**: Waktu per zona dihitung berbobot $\Delta t$ dengan 6 bucket (Zona 0 "Di bawah Z1 / Rest" s.d. Zona 5). Invarian deterministik: total detik seluruh bucket selalu tepat sama dengan durasi jendela ($\sum \Delta t \equiv \text{durationSeconds}$).
+>    - **Distribusi Zona HR Terbobot Waktu**: Waktu per zona dihitung berbobot $\Delta t$ dengan 6 bucket (Zona 0 "Di bawah Z1 / Rest" s.d. Zona 5). Invarian deterministik: total detik seluruh zona ditambah `unrecordedSeconds` selalu tepat sama dengan durasi jendela ($\sum \text{zona} + unrecordedSeconds \equiv \text{durationSeconds}$).
 >    - **Pemilihan Profil Zona**: Memprioritaskan profil sport aktivitas (`RUNNING`), dengan fallback ke `DEFAULT`, profil kustom, atau profil standar 5 zona. Nama profil yang digunakan disertakan pada field `hrZoneProfileUsed`.
 
 | Kategori | Nama Tool | Deskripsi & Parameter |
@@ -119,6 +119,9 @@ GARMIN_SANDBOX=false
 }
 ```
 
+> [!NOTE]
+> **Pemuatan Ulang Server MCP**: Bila ada penambahan atau pembaruan definisi tool, muat ulang server MCP dari pengaturan Antigravity (tombol reload/restart server di panel MCP). Mekanisme internal penyimpanan dan sinkronisasi cache skema oleh Antigravity belum diverifikasi secara independen.
+
 ---
 
 ## 🧪 Pengujian (Vitest & TDD)
@@ -127,7 +130,7 @@ GARMIN_SANDBOX=false
 ```bash
 pnpm test
 ```
-Menjalankan seluruh 63 unit test terisolasi (tanpa menyentuh kredensial asli):
+Menjalankan seluruh 116 unit test terisolasi (tanpa menyentuh kredensial asli):
 - Audit kesesuaian 100% endpoint OpenAPI 3.0.1 Garmin Connect (`auditCoverage`).
 - Verifikasi batas chunking eksak dari deskripsi OpenAPI (`RANGE_LIMITS`).
 - Mode adaptif pencarian rentang penuh & biseksi HTTP 400.
