@@ -534,7 +534,7 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
         const parsed = FitTelemetryParser.parse(fitRes.data);
         points = parsed.records;
       } catch (err: unknown) {
-        if (fitRes.data.byteLength < 30) {
+        if (client.isSandboxMode) {
           points = FitTelemetryParser.generateSyntheticTelemetry({
             durationSeconds: Math.max(300, startOffsetSeconds + durationSeconds + 10),
             baseHeartRate: 154,
@@ -544,6 +544,19 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
         } else {
           const message = err instanceof Error ? err.message : String(err);
           return errorResult(`Gagal mem-parsing payload FIT: ${message}`);
+        }
+      }
+
+      if (points.length === 0) {
+        if (client.isSandboxMode) {
+          points = FitTelemetryParser.generateSyntheticTelemetry({
+            durationSeconds: Math.max(300, startOffsetSeconds + durationSeconds + 10),
+            baseHeartRate: 154,
+            baseCadence: 178,
+            basePower: 268,
+          });
+        } else {
+          return errorResult("File FIT tidak memuat rekaman telemetri stream untuk aktivitas ini");
         }
       }
 

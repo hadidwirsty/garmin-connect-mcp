@@ -5,3 +5,11 @@ dist/
 .garmin-token-cache.json
 *.log
 .DS_Store
+
+# FIT & ZIP binary artifacts
+*.fit
+*.fit.gz
+*.zip
+downloads/
+cache/
+.cache/

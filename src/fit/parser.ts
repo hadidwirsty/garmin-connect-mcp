@@ -37,12 +37,20 @@ export class FitTelemetryParser {
       const fnLen = view.getUint16(26, true);
       const extraLen = view.getUint16(28, true);
       const dataStart = 30 + fnLen + extraLen;
-      const rawSlice = Buffer.from(buffer, dataStart);
-      const decompressed = zlib.inflateRawSync(rawSlice);
-      return decompressed.buffer.slice(
-        decompressed.byteOffset,
-        decompressed.byteOffset + decompressed.byteLength,
-      );
+      if (dataStart > buffer.byteLength) {
+        throw new Error("Gagal mendekompresi arsip ZIP file FIT: header file ZIP terpotong atau korup.");
+      }
+      try {
+        const rawSlice = Buffer.from(buffer, dataStart);
+        const decompressed = zlib.inflateRawSync(rawSlice);
+        return decompressed.buffer.slice(
+          decompressed.byteOffset,
+          decompressed.byteOffset + decompressed.byteLength,
+        );
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new Error(`Gagal mendekompresi arsip ZIP file FIT: ${msg}`);
+      }
     }
     return buffer;
   }
@@ -184,7 +192,7 @@ export class FitTelemetryParser {
                 heartRate = view.getUint8(offset);
               } else if (field.fieldNum === 4 && field.size === 1) {
                 const rawCadence = view.getUint8(offset);
-                // Garmin jam Forerunner mencatat rpm per kaki, kalikan 2 untuk SPM lari
+                // Beberapa model jam tangan lari Garmin mencatat rpm per kaki, kalikan 2 untuk SPM lari
                 cadence = rawCadence > 0 && rawCadence < 120 ? rawCadence * 2 : rawCadence;
               } else if (field.fieldNum === 7 && field.size === 2) {
                 power = view.getUint16(offset, true);

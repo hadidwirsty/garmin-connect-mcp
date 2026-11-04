@@ -88,4 +88,32 @@ describe("FitTelemetryParser (TDD)", () => {
     expect(points[0].power).toBeGreaterThanOrEqual(250);
     expect(points[119].timeOffsetSeconds).toBe(119);
   });
+
+  describe("extractFitFromZip Error Resilience", () => {
+    it("harus melempar error deskriptif jika header file ZIP terpotong", () => {
+      // 32 bytes buffer dengan ZIP local header signature 0x04034b50 (PK\x03\x04)
+      const zipHeader = new Uint8Array(32);
+      const view = new DataView(zipHeader.buffer);
+      view.setUint32(0, 0x04034b50, true);
+      view.setUint16(26, 100, true); // fnLen = 100 -> dataStart = 130 > 32
+
+      expect(() => FitTelemetryParser.parse(zipHeader.buffer)).toThrow(
+        "Gagal mendekompresi arsip ZIP file FIT: header file ZIP terpotong atau korup",
+      );
+    });
+
+    it("harus melempar error deskriptif jika data payload deflate pada arsip ZIP korup", () => {
+      // Header ZIP lokal valid 30 bytes + 0 fnLen + 0 extraLen + 10 bytes sampah (bukan deflate valid)
+      const zipBuffer = new Uint8Array(40);
+      const view = new DataView(zipBuffer.buffer);
+      view.setUint32(0, 0x04034b50, true);
+      view.setUint16(26, 0, true);
+      view.setUint16(28, 0, true);
+      zipBuffer.fill(0xff, 30); // bytes sampah
+
+      expect(() => FitTelemetryParser.parse(zipBuffer.buffer)).toThrow(
+        "Gagal mendekompresi arsip ZIP file FIT:",
+      );
+    });
+  });
 });

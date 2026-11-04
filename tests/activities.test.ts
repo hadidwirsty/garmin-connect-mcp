@@ -1,5 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { MockGarminClient } from "../src/client/mock-client.js";
 import { registerActivityTools } from "../src/tools/activities.js";
@@ -415,6 +415,114 @@ describe("Activity Tools (TDD)", () => {
         },
       })) as { isError?: boolean; content: Array<{ text: string }> };
       expect(resAlias.isError).toBeFalsy();
+    });
+  });
+
+  describe("garmin_analyze_activity_window Gating Sandbox vs Live", () => {
+    it("harus menghasilkan data sintetis di sandbox mode saat FIT kosong", async () => {
+      const server = new McpServer({ name: "test-act-sandbox", version: "0.2.0" });
+      const sandboxClient = {
+        isSandboxMode: true,
+        downloadActivityFit: vi.fn().mockResolvedValue({
+          data: new Uint8Array([14, 32, 0, 0, 0, 0, 0, 0, 46, 70, 73, 84, 0, 0]).buffer,
+        }),
+        getHeartRateZones: vi.fn().mockResolvedValue({
+          data: [
+            { zoneNumber: 1, floorBpm: 120 },
+            { zoneNumber: 2, floorBpm: 140 },
+            { zoneNumber: 3, floorBpm: 160 },
+            { zoneNumber: 4, floorBpm: 175 },
+            { zoneNumber: 5, floorBpm: 190 },
+          ],
+        }),
+      } as unknown as GarminHttpClient;
+
+      registerActivityTools(server, sandboxClient);
+      const registeredTools = (
+        server as unknown as {
+          _registeredTools: Record<
+            string,
+            { handler: (args: unknown) => Promise<{ isError?: boolean; content: Array<{ text: string }> }> }
+          >;
+        }
+      )._registeredTools;
+
+      const res = await registeredTools["garmin_analyze_activity_window"].handler({
+        activityId: 1001,
+        startOffsetSeconds: 0,
+        durationSeconds: 120,
+      });
+
+      expect(res.isError).toBeFalsy();
+      const data = JSON.parse(res.content[0].text);
+      expect(data.window.durationSeconds).toBe(120);
+      expect(data.metrics.averageHeartRate).toBeGreaterThan(0);
+    });
+
+    it("harus melempar error di live mode saat FIT tidak memuat rekaman stream", async () => {
+      const server = new McpServer({ name: "test-act-live-empty", version: "0.2.0" });
+      const liveClient = {
+        isSandboxMode: false,
+        downloadActivityFit: vi.fn().mockResolvedValue({
+          data: new Uint8Array([14, 32, 0, 0, 0, 0, 0, 0, 46, 70, 73, 84, 0, 0]).buffer,
+        }),
+        getHeartRateZones: vi.fn().mockResolvedValue({
+          data: [{ zoneNumber: 1, floorBpm: 120 }],
+        }),
+      } as unknown as GarminHttpClient;
+
+      registerActivityTools(server, liveClient);
+      const registeredTools = (
+        server as unknown as {
+          _registeredTools: Record<
+            string,
+            { handler: (args: unknown) => Promise<{ isError?: boolean; content: Array<{ text: string }> }> }
+          >;
+        }
+      )._registeredTools;
+
+      const res = await registeredTools["garmin_analyze_activity_window"].handler({
+        activityId: 1001,
+        startOffsetSeconds: 0,
+        durationSeconds: 120,
+      });
+
+      expect(res.isError).toBe(true);
+      expect(res.content[0].text).toBe(
+        "File FIT tidak memuat rekaman telemetri stream untuk aktivitas ini",
+      );
+    });
+
+    it("harus melempar error di live mode saat parsing FIT gagal/korup", async () => {
+      const server = new McpServer({ name: "test-act-live-corrupt", version: "0.2.0" });
+      const liveClient = {
+        isSandboxMode: false,
+        downloadActivityFit: vi.fn().mockResolvedValue({
+          data: new Uint8Array([1, 2, 3]).buffer,
+        }),
+        getHeartRateZones: vi.fn().mockResolvedValue({
+          data: [{ zoneNumber: 1, floorBpm: 120 }],
+        }),
+      } as unknown as GarminHttpClient;
+
+      registerActivityTools(server, liveClient);
+      const registeredTools = (
+        server as unknown as {
+          _registeredTools: Record<
+            string,
+            { handler: (args: unknown) => Promise<{ isError?: boolean; content: Array<{ text: string }> }> }
+          >;
+        }
+      )._registeredTools;
+
+      const res = await registeredTools["garmin_analyze_activity_window"].handler({
+        activityId: 1001,
+        startOffsetSeconds: 0,
+        durationSeconds: 120,
+      });
+
+      expect(res.isError).toBe(true);
+      expect(res.content[0].text).toContain("Gagal mem-parsing payload FIT:");
     });
   });
 });

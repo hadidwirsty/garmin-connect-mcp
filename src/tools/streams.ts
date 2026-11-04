@@ -52,9 +52,8 @@ export function registerStreamTools(server: McpServer, clientInstance?: GarminHt
         vo2MaxExact = parsed.vo2MaxExact;
         vo2MaxDisplay = parsed.vo2MaxDisplay;
       } catch (err: unknown) {
-        // Jika file adalah buffer simulasi (panjang minimal < 30 bytes)
-        // Gunakan synthetic telemetry generator untuk mendukung mode sandbox offline
-        if (fitRes.data.byteLength < 30) {
+        // Fallback data sintetis HANYA diizinkan jika client berada dalam mode sandbox
+        if (client.isSandboxMode) {
           points = FitTelemetryParser.generateSyntheticTelemetry({
             durationSeconds: 300,
             baseHeartRate: 154,
@@ -68,12 +67,16 @@ export function registerStreamTools(server: McpServer, clientInstance?: GarminHt
       }
 
       if (points.length === 0) {
-        points = FitTelemetryParser.generateSyntheticTelemetry({
-          durationSeconds: 300,
-          baseHeartRate: 154,
-          baseCadence: 178,
-          basePower: 268,
-        });
+        if (client.isSandboxMode) {
+          points = FitTelemetryParser.generateSyntheticTelemetry({
+            durationSeconds: 300,
+            baseHeartRate: 154,
+            baseCadence: 178,
+            basePower: 268,
+          });
+        } else {
+          return errorResult("File FIT tidak memuat rekaman telemetri stream untuk aktivitas ini");
+        }
       }
 
       // 2. Terapkan adaptive downsampling

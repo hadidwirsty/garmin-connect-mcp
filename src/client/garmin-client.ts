@@ -101,6 +101,10 @@ export class GarminHttpClient {
     this.retryBackoffMs = options.retryBackoffMs ?? DEFAULT_RETRY_BACKOFF_MS;
   }
 
+  public get isSandboxMode(): boolean {
+    return this.isSandbox;
+  }
+
   private async request<T>(
     endpoint: string,
     options: {
@@ -328,8 +332,29 @@ export class GarminHttpClient {
       return { data: buffer as unknown as T };
     }
 
-    const json = (await response.json()) as T;
-    return { data: json };
+    let text = "";
+    if (typeof response.text === "function") {
+      text = await response.text();
+    } else if (typeof response.json === "function") {
+      const json = await response.json();
+      return { data: json as T };
+    }
+
+    if (!text || text.trim() === "") {
+      return { data: {} as T };
+    }
+
+    try {
+      const json = JSON.parse(text) as T;
+      return { data: json };
+    } catch {
+      return {
+        error: true,
+        errorCode: "UPSTREAM_ERROR",
+        message:
+          "Respons server Garmin bukan format JSON yang valid / Garmin upstream response is not valid JSON",
+      };
+    }
   }
 
   public async getDailySummary(date: string): Promise<ApiResult<GarminDailySummary>> {

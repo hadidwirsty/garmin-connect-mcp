@@ -1,6 +1,6 @@
 /**
  * Mock & Sandbox Client untuk pengujian lokal tanpa kunci API aktif.
- * Mengembalikan data biometrik realistis untuk pelari Garmin Forerunner 165.
+ * Mengembalikan data biometrik realistis untuk simulasi pengujian atlet Garmin.
  */
 
 import type {
@@ -27,6 +27,10 @@ import type {
 import type { ApiResult } from "../types/mcp.js";
 
 export class MockGarminClient {
+  public get isSandboxMode(): boolean {
+    return true;
+  }
+
   public async getDailySummary(date: string): Promise<ApiResult<GarminDailySummary>> {
     return {
       data: {
@@ -251,7 +255,7 @@ export class MockGarminClient {
   public async getUserProfile(): Promise<ApiResult<GarminUserProfileSettings>> {
     return {
       data: {
-        displayName: "Hadid",
+        displayName: "Athlete",
         preferredLocale: "en_US",
         measurementSystem: "METRIC",
       },

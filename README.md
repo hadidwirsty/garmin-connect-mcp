@@ -2,7 +2,7 @@
 
 Model Context Protocol (MCP) server mandiri untuk **Garmin Connect Personal API** (OpenAPI 3.0.1). Server ini mengekspos data biometrik, tahapan tidur (*sleep hypnogram*), *overnight* HRV, *Body Battery*, *Fitness Age*, *Pulse Ox (SpO2)*, telemetri biner FIT per detik, serta analitik *running science* tingkat lanjut langsung ke model kecerdasan buatan (LLM).
 
-Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.com/hadidwirsty/intervals-icu-mcp) guna mewujudkan analisis *sports science* lari terpadu bagi atlet Muhammad Hadid Wiransetyo (Garmin Forerunner 165).
+Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.com/hadidwirsty/intervals-icu-mcp) guna mewujudkan analisis *sports science* lari terpadu bagi atlet endurance dengan ekosistem jam tangan pintar Garmin.
 
 ---
 
@@ -107,9 +107,9 @@ GARMIN_SANDBOX=false
 {
   "mcpServers": {
     "garmin-connect": {
-      "command": "/Users/hadidwirsty/.nvm/versions/node/v22.18.0/bin/node",
+      "command": "/ABSOLUTE/PATH/TO/NODE",
       "args": [
-        "/Users/hadidwirsty/Project/garmin-mcp/dist/index.js"
+        "/ABSOLUTE/PATH/TO/garmin-mcp/dist/index.js"
       ],
       "env": {
         "GARMIN_PERSONAL_API_KEY": "your_actual_garmin_api_key_here"
@@ -130,7 +130,7 @@ GARMIN_SANDBOX=false
 ```bash
 pnpm test
 ```
-Menjalankan seluruh 116 unit test terisolasi (tanpa menyentuh kredensial asli):
+Menjalankan seluruh 128 unit test terisolasi (tanpa menyentuh kredensial asli):
 - Audit kesesuaian 100% endpoint OpenAPI 3.0.1 Garmin Connect (`auditCoverage`).
 - Verifikasi batas chunking eksak dari deskripsi OpenAPI (`RANGE_LIMITS`).
 - Mode adaptif pencarian rentang penuh & biseksi HTTP 400.
@@ -138,6 +138,9 @@ Menjalankan seluruh 116 unit test terisolasi (tanpa menyentuh kredensial asli):
 - Dekompresi ZIP in-memory & adaptive downsampling.
 - Kalkulasi Cardiac Drift (Aerobic Decoupling) & Efficiency Factor (EF).
 - Komparasi head-to-head aktivitas lari & algoritma Best Efforts (PRs).
+- Analisis jendela waktu aktivitas deterministik (`garmin_analyze_activity_window`).
+- Ketahanan dekompresi ZIP korup/terpotong & penolakan data telemetri sintetis palsu di live mode.
+- Penanganan respons body kosong (200/204), error rate limiting HTTP 429, serta auto-refresh token.
 
 ### Tes Integrasi Live (Garmin Connect Asli)
 ```bash
@@ -148,3 +151,10 @@ Menjalankan pengujian langsung ke server resmi Garmin Connect menggunakan kreden
 - Ekstraksi Best Efforts / Personal Records riil.
 - Verifikasi rentang 31 hari & 32 hari `getSleepSummariesRange`.
 - Verifikasi live untuk `getStepsRange`, `getHydrationRange`, `getDailySummariesV2`, dan `getWellnessActivitiesRange`.
+- Verifikasi live analisis jendela aktivitas (`garmin_analyze_activity_window`) dengan paritas jarak 1%.
+
+---
+
+## 📄 Lisensi
+
+Proyek ini dilisensikan di bawah lisensi MIT - lihat berkas [LICENSE](file:///Users/hadidwirsty/Project/garmin-mcp/LICENSE) untuk rincian lengkap.
