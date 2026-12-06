@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { describe, expect, it } from "vitest";
 
+import { createMcpTestHarness } from "./helpers/mcp-test-harness.js";
 import { GarminHttpClient } from "../src/client/garmin-client.js";
 import { GARMIN_ENDPOINTS } from "../src/client/endpoints.js";
 import { registerActivityTools } from "../src/tools/activities.js";
@@ -17,26 +17,21 @@ import { registerWellnessTools } from "../src/tools/wellness.js";
 
 import type { MethodPath } from "../src/tools/registry.js";
 
-/**
- * Mengambil daftar nama seluruh tool MCP yang terdaftar di McpServer.
- */
-function getRegisteredServerTools(): string[] {
-  const server = new McpServer({ name: "coverage-audit", version: "0.1.0" });
-  registerWellnessTools(server);
-  registerActivityTools(server);
-  registerStreamTools(server);
+async function getRegisteredServerTools(): Promise<string[]> {
+  const harness = await createMcpTestHarness((server) => {
+    registerWellnessTools(server);
+    registerActivityTools(server);
+    registerStreamTools(server);
+  }, "coverage-audit");
 
-  const registered = (
-    server as unknown as { _registeredTools?: Record<string, unknown> }
-  )._registeredTools;
-
-  return Object.keys(registered ?? {}).sort();
+  try {
+    const tools = await harness.listTools();
+    return tools.map((t) => t.name).sort();
+  } finally {
+    await harness.close();
+  }
 }
 
-/**
- * Mengonversi template path OpenAPI (mis. "/hrv-service/hrv/{calendarDate}")
- * menjadi RegExp wildcard untuk mencocokkan path aktual saat runtime.
- */
 function routeTemplateToRegex(template: string): RegExp {
   const escaped = template.replace(/[-/\\^$*+?.()|[\]{}]/g, (m) =>
     m === "{" || m === "}" ? m : "\\" + m,
@@ -52,8 +47,8 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
     paths?: Record<string, Record<string, unknown>>;
   };
 
-  it("1. auditCoverage harus LULUS hijau pada spesifikasi resmi Garmin dan registry tool", () => {
-    const serverTools = getRegisteredServerTools();
+  it("1. auditCoverage harus LULUS hijau pada spesifikasi resmi Garmin dan registry tool", async () => {
+    const serverTools = await getRegisteredServerTools();
     const result = auditCoverage(
       openApiDoc,
       TOOL_ENDPOINT_REGISTRY,
@@ -100,7 +95,6 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
     });
 
     it("harus GAGAL jika ada entri ratchet KNOWN_GAPS yang sudah memiliki tool aktif", () => {
-      // Simulasikan ada tool baru yang memanggil FOOD_LOGS (Gap E) padahal masih tercatat di KNOWN_GAPS
       const fakeRegistryWithEarlyTool = {
         ...TOOL_ENDPOINT_REGISTRY,
         garmin_get_food_logs_early: [
@@ -122,7 +116,6 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
     });
 
     it("harus GAGAL jika entri allowlist atau known gaps dihapus dari spec", () => {
-      // Spec kosong tanpa rute apa pun
       const emptySpec = { paths: {} };
 
       const result = auditCoverage(
@@ -157,7 +150,6 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
   });
 
   describe("3. Verifikasi Runtime Pemanggilan HTTP Tool vs Registry", () => {
-    // Matriks argumen minimal valid untuk memicu request HTTP dari seluruh 20 tool
     const TOOL_RUNTIME_CASES: Record<string, Record<string, unknown>> = {
       garmin_get_daily_wellness_snapshot: { date: "2026-10-25" },
       garmin_get_sleep_details: { date: "2026-10-25" },
@@ -191,8 +183,6 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
       garmin_get_activity_workouts: { activityId: 12345 },
       garmin_compare_activities: { activityIdA: 12345, activityIdB: 67890 },
       garmin_get_personal_records: { limit: 10 },
-      // Catatan: garmin_get_activity_streams diuji menggunakan fixture ArrayBuffer minimal
-      // (10 byte), memicu fallback synthetic telemetry generator yang aman untuk testing unit.
       garmin_get_activity_streams: { activityId: 12345, sampling: "5s" },
       garmin_get_steps_range: { startDate: "2026-10-25", endDate: "2026-10-25" },
       garmin_get_hydration_range: { startDate: "2026-10-25", endDate: "2026-10-25" },
@@ -221,7 +211,6 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
           searchParams: parsed.searchParams,
         });
 
-        // Tangani endpoint unduhan biner FIT
         if (parsed.pathname.includes("/files/activity/")) {
           return new Response(new ArrayBuffer(10), {
             status: 200,
@@ -229,7 +218,6 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
           });
         }
 
-        // Default respons JSON valid agar tool parser tidak melempar error
         return new Response(JSON.stringify([]), {
           status: 200,
           headers: { "content-type": "application/json" },
@@ -246,92 +234,82 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
         } as unknown as GarminHttpClient["authManager"],
       });
 
-      const server = new McpServer({ name: "runtime-audit", version: "0.1.0" });
-      registerWellnessTools(server, client);
-      registerActivityTools(server, client);
-      registerStreamTools(server, client);
+      const harness = await createMcpTestHarness((server) => {
+        registerWellnessTools(server, client);
+        registerActivityTools(server, client);
+        registerStreamTools(server, client);
+      }, "runtime-audit");
 
-      const registeredTools = (
-        server as unknown as {
-          _registeredTools: Record<
-            string,
-            { handler: (args: Record<string, unknown>) => Promise<unknown> }
-          >;
-        }
-      )._registeredTools;
+      try {
+        const listed = await harness.listTools();
+        expect(Object.keys(TOOL_RUNTIME_CASES).sort()).toEqual(
+          listed.map((t) => t.name).sort(),
+        );
 
-      // Verifikasi seluruh tool tercakup dalam matriks test
-      expect(Object.keys(TOOL_RUNTIME_CASES).sort()).toEqual(
-        Object.keys(registeredTools).sort(),
-      );
+        for (const [toolName, args] of Object.entries(TOOL_RUNTIME_CASES)) {
+          recordedCalls.length = 0;
+          await harness.callTool(toolName, args);
 
-      for (const [toolName, args] of Object.entries(TOOL_RUNTIME_CASES)) {
-        recordedCalls.length = 0;
-        await registeredTools[toolName].handler(args);
+          const expectedMethodPaths = TOOL_ENDPOINT_REGISTRY[toolName];
+          expect(
+            expectedMethodPaths,
+            `Tool ${toolName} tidak memiliki entri di TOOL_ENDPOINT_REGISTRY!`,
+          ).toBeDefined();
 
-        const expectedMethodPaths = TOOL_ENDPOINT_REGISTRY[toolName];
-        expect(
-          expectedMethodPaths,
-          `Tool ${toolName} tidak memiliki entri di TOOL_ENDPOINT_REGISTRY!`,
-        ).toBeDefined();
+          const matchedExpectedTemplates = new Set<string>();
 
-        // Cocokkan panggilan HTTP aktual terhadap template rute yang diharapkan
-        const matchedExpectedTemplates = new Set<string>();
-
-        for (const call of recordedCalls) {
-          for (const expectedTemplate of expectedMethodPaths) {
-            const [method, routeTpl] = expectedTemplate.split(" ");
-            const regex = routeTemplateToRegex(routeTpl);
-            if (call.method === method && regex.test(call.pathname)) {
-              matchedExpectedTemplates.add(expectedTemplate);
+          for (const call of recordedCalls) {
+            for (const expectedTemplate of expectedMethodPaths) {
+              const [method, routeTpl] = expectedTemplate.split(" ");
+              const regex = routeTemplateToRegex(routeTpl);
+              if (call.method === method && regex.test(call.pathname)) {
+                matchedExpectedTemplates.add(expectedTemplate);
+              }
             }
           }
-        }
 
-        expect(
-          Array.from(matchedExpectedTemplates).sort(),
-          `Ketidakcocokan runtime untuk tool "${toolName}": Panggilan HTTP [${recordedCalls
-            .map((c) => `${c.method} ${c.pathname}`)
-            .join(", ")}] tidak cocok dengan ekspektasi registry [${expectedMethodPaths.join(
-            ", ",
-          )}]`,
-        ).toEqual([...expectedMethodPaths].sort());
-
-        // Penegakan kesetaraan dua arah (two-way equality):
-        // Setiap pemanggilan HTTP aktual WAJIB cocok dengan salah satu template di registry (tidak boleh ada panggilan liar/ekstra yang tidak tercatat)
-        for (const call of recordedCalls) {
-          const matchesAnyExpected = expectedMethodPaths.some((expectedTemplate) => {
-            const [method, routeTpl] = expectedTemplate.split(" ");
-            const regex = routeTemplateToRegex(routeTpl);
-            return call.method === method && regex.test(call.pathname);
-          });
           expect(
-            matchesAnyExpected,
-            `Panggilan HTTP tak terdaftar untuk tool "${toolName}": ${call.method} ${call.pathname} tidak ada di registry!`,
-          ).toBe(true);
-        }
+            Array.from(matchedExpectedTemplates).sort(),
+            `Ketidakcocokan runtime untuk tool "${toolName}": Panggilan HTTP [${recordedCalls
+              .map((c) => `${c.method} ${c.pathname}`)
+              .join(", ")}] tidak cocok dengan ekspektasi registry [${expectedMethodPaths.join(
+              ", ",
+            )}]`,
+          ).toEqual([...expectedMethodPaths].sort());
 
-        // Verifikasi nama query dan konversi satuan untuk garmin_search_activities
-        if (toolName === "garmin_search_activities") {
-          const call = recordedCalls[0];
-          expect(call.searchParams.get("activityType")).toBe("running");
-          expect(call.searchParams.get("activitySubType")).toBe("trail_running");
-          expect(call.searchParams.get("eventType")).toBe("race");
-          expect(call.searchParams.get("favorite")).toBe("1");
-          // Periksa parameter berulang (array di spec)
-          expect(call.searchParams.getAll("excludedActivitySubType")).toEqual([
-            "treadmill_running",
-            "track_running",
-          ]);
-          expect(call.searchParams.getAll("requiredField")).toEqual(["avgPower"]);
-          // Periksa konversi satuan ke meter & detik dengan pembulatan
-          expect(call.searchParams.get("minDistance")).toBe("10500"); // 10.5 km -> 10500 m
-          expect(call.searchParams.get("maxDistance")).toBe("21100"); // 21.1 km -> 21100 m
-          expect(call.searchParams.get("minDuration")).toBe("2700"); // 45 min -> 2700 s
-          expect(call.searchParams.get("maxDuration")).toBe("7200"); // 120 min -> 7200 s
-          expect(call.searchParams.get("minElevation")).toBe("150"); // 150 m
-          expect(call.searchParams.get("maxElevation")).toBe("600"); // 600 m
+          for (const call of recordedCalls) {
+            const matchesAnyExpected = expectedMethodPaths.some((expectedTemplate) => {
+              const [method, routeTpl] = expectedTemplate.split(" ");
+              const regex = routeTemplateToRegex(routeTpl);
+              return call.method === method && regex.test(call.pathname);
+            });
+            expect(
+              matchesAnyExpected,
+              `Panggilan HTTP tak terdaftar untuk tool "${toolName}": ${call.method} ${call.pathname} tidak ada di registry!`,
+            ).toBe(true);
+          }
+
+          if (toolName === "garmin_search_activities") {
+            const call = recordedCalls[0];
+            expect(call.searchParams.get("activityType")).toBe("running");
+            expect(call.searchParams.get("activitySubType")).toBe("trail_running");
+            expect(call.searchParams.get("eventType")).toBe("race");
+            expect(call.searchParams.get("favorite")).toBe("1");
+            expect(call.searchParams.getAll("excludedActivitySubType")).toEqual([
+              "treadmill_running",
+              "track_running",
+            ]);
+            expect(call.searchParams.getAll("requiredField")).toEqual(["avgPower"]);
+            expect(call.searchParams.get("minDistance")).toBe("10500");
+            expect(call.searchParams.get("maxDistance")).toBe("21100");
+            expect(call.searchParams.get("minDuration")).toBe("2700");
+            expect(call.searchParams.get("maxDuration")).toBe("7200");
+            expect(call.searchParams.get("minElevation")).toBe("150");
+            expect(call.searchParams.get("maxElevation")).toBe("600");
+          }
         }
+      } finally {
+        await harness.close();
       }
     });
 
@@ -356,24 +334,20 @@ describe("OpenAPI Spec vs MCP Tools Coverage Audit (Fase 1b)", () => {
         } as unknown as GarminHttpClient["authManager"],
       });
 
-      const server = new McpServer({ name: "default-test", version: "0.1.0" });
-      registerActivityTools(server, client);
+      const harness = await createMcpTestHarness(
+        (server) => registerActivityTools(server, client),
+        "default-test",
+      );
 
-      const registered = (
-        server as unknown as {
-          _registeredTools: Record<
-            string,
-            { handler: (args: Record<string, unknown>) => Promise<unknown> }
-          >;
-        }
-      )._registeredTools;
+      try {
+        await harness.callTool("garmin_get_activity_details", { activityId: 99999 });
 
-      // Panggil tanpa decouplingMethod (default "splits")
-      await registered["garmin_get_activity_details"].handler({ activityId: 99999 });
-
-      expect(recordedCalls).toHaveLength(1);
-      expect(recordedCalls[0]).toBe("/activity-service/activity/99999");
-      expect(recordedCalls.some((p) => p.includes("/files/activity/"))).toBe(false);
+        expect(recordedCalls).toHaveLength(1);
+        expect(recordedCalls[0]).toBe("/activity-service/activity/99999");
+        expect(recordedCalls.some((p) => p.includes("/files/activity/"))).toBe(false);
+      } finally {
+        await harness.close();
+      }
     });
   });
 });

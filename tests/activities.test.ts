@@ -1,6 +1,6 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { describe, expect, it, vi } from "vitest";
 
+import { createMcpTestHarness } from "./helpers/mcp-test-harness.js";
 import { MockGarminClient } from "../src/client/mock-client.js";
 import { registerActivityTools } from "../src/tools/activities.js";
 
@@ -8,115 +8,107 @@ import type { GarminHttpClient } from "../src/client/garmin-client.js";
 
 describe("Activity Tools (TDD)", () => {
   it("harus mendaftarkan tool aktivitas dan mengembalikan daftar aktivitas lari", async () => {
-    const server = new McpServer({
-      name: "test-garmin-mcp",
-      version: "0.1.0",
-    });
-
     const mockClient = new MockGarminClient() as unknown as GarminHttpClient;
-    registerActivityTools(server, mockClient);
+    const harness = await createMcpTestHarness((s) => registerActivityTools(s, mockClient));
 
-    const registeredTools = (server as unknown as { _registeredTools: Record<string, { handler: (args: unknown) => Promise<{ content: Array<{ text: string }> }> }> })._registeredTools;
-    expect(registeredTools["garmin_search_activities"]).toBeDefined();
-    expect(registeredTools["garmin_get_activity_details"]).toBeDefined();
-    expect(registeredTools["garmin_compare_activities"]).toBeDefined();
-    expect(registeredTools["garmin_get_personal_records"]).toBeDefined();
+    try {
+      const tools = await harness.listTools();
+      const toolNames = new Set(tools.map((t) => t.name));
+      expect(toolNames.has("garmin_search_activities")).toBe(true);
+      expect(toolNames.has("garmin_get_activity_details")).toBe(true);
+      expect(toolNames.has("garmin_compare_activities")).toBe(true);
+      expect(toolNames.has("garmin_get_personal_records")).toBe(true);
 
-    const result = await registeredTools["garmin_search_activities"].handler({
-      activityType: "running",
-      limit: 5,
-    });
+      const result = await harness.callTool("garmin_search_activities", {
+        activityType: "running",
+        limit: 5,
+      });
 
-    const data = JSON.parse(result.content[0].text);
-    expect(Array.isArray(data)).toBe(true);
-    expect(data[0].activityName).toContain("Norwegian Singles");
+      const data = JSON.parse(result.content[0].text);
+      expect(Array.isArray(data)).toBe(true);
+      expect(data[0].activityName).toContain("Norwegian Singles");
 
-    // Uji tool komparasi aktivitas
-    const compRes = await registeredTools["garmin_compare_activities"].handler({
-      activityIdA: 1001,
-      activityIdB: 1001,
-    });
-    const compData = JSON.parse(compRes.content[0].text);
-    expect(compData.activityA).toBeDefined();
-    expect(compData.comparisons.length).toBeGreaterThan(0);
+      const compRes = await harness.callTool("garmin_compare_activities", {
+        activityIdA: 1001,
+        activityIdB: 1001,
+      });
+      const compData = JSON.parse(compRes.content[0].text);
+      expect(compData.activityA).toBeDefined();
+      expect(compData.comparisons.length).toBeGreaterThan(0);
 
-    // Uji tool personal records
-    const prRes = await registeredTools["garmin_get_personal_records"].handler({
-      limit: 10,
-    });
-    const prData = JSON.parse(prRes.content[0].text);
-    expect(prData.records).toBeDefined();
-    expect(Array.isArray(prData.records)).toBe(true);
+      const prRes = await harness.callTool("garmin_get_personal_records", {
+        limit: 10,
+      });
+      const prData = JSON.parse(prRes.content[0].text);
+      expect(prData.records).toBeDefined();
+      expect(Array.isArray(prData.records)).toBe(true);
+    } finally {
+      await harness.close();
+    }
   });
 
   describe("garmin_search_activities Filters & Conversions (Fase 2d)", () => {
     it("harus menolak input bernilai negatif dengan pesan error jelas", async () => {
-      const server = new McpServer({ name: "test-garmin-mcp", version: "0.1.0" });
       const mockClient = new MockGarminClient() as unknown as GarminHttpClient;
-      registerActivityTools(server, mockClient);
+      const harness = await createMcpTestHarness((s) => registerActivityTools(s, mockClient));
 
-      const registeredTools = (
-        server as unknown as {
-          _registeredTools: Record<
-            string,
-            { handler: (args: unknown) => Promise<{ isError?: boolean; content: Array<{ text: string }> }> }
-          >;
-        }
-      )._registeredTools;
+      try {
+        const resDist = await harness.callTool("garmin_search_activities", {
+          minDistanceKm: -1,
+        });
+        expect(resDist.isError).toBe(true);
+        expect(resDist.content[0].text).toContain("tidak boleh bernilai negatif");
 
-      const resDist = await registeredTools["garmin_search_activities"].handler({
-        minDistanceKm: -1,
-      });
-      expect(resDist.isError).toBe(true);
-      expect(resDist.content[0].text).toContain("tidak boleh bernilai negatif");
+        const resDur = await harness.callTool("garmin_search_activities", {
+          minDurationMinutes: -10,
+        });
+        expect(resDur.isError).toBe(true);
+        expect(resDur.content[0].text).toContain("tidak boleh bernilai negatif");
 
-      const resDur = await registeredTools["garmin_search_activities"].handler({
-        minDurationMinutes: -10,
-      });
-      expect(resDur.isError).toBe(true);
-      expect(resDur.content[0].text).toContain("tidak boleh bernilai negatif");
-
-      const resElev = await registeredTools["garmin_search_activities"].handler({
-        minElevationGainM: -5,
-      });
-      expect(resElev.isError).toBe(true);
-      expect(resElev.content[0].text).toContain("tidak boleh bernilai negatif");
+        const resElev = await harness.callTool("garmin_search_activities", {
+          minElevationGainM: -5,
+        });
+        expect(resElev.isError).toBe(true);
+        expect(resElev.content[0].text).toContain("tidak boleh bernilai negatif");
+      } finally {
+        await harness.close();
+      }
     });
 
     it("harus menolak bila min > max", async () => {
-      const server = new McpServer({ name: "test-garmin-mcp", version: "0.1.0" });
       const mockClient = new MockGarminClient() as unknown as GarminHttpClient;
-      registerActivityTools(server, mockClient);
+      const harness = await createMcpTestHarness((s) => registerActivityTools(s, mockClient));
 
-      const registeredTools = (
-        server as unknown as {
-          _registeredTools: Record<
-            string,
-            { handler: (args: unknown) => Promise<{ isError?: boolean; content: Array<{ text: string }> }> }
-          >;
-        }
-      )._registeredTools;
+      try {
+        const resDist = await harness.callTool("garmin_search_activities", {
+          minDistanceKm: 15,
+          maxDistanceKm: 10,
+        });
+        expect(resDist.isError).toBe(true);
+        expect(resDist.content[0].text).toContain(
+          "minDistanceKm tidak boleh lebih besar dari maxDistanceKm",
+        );
 
-      const resDist = await registeredTools["garmin_search_activities"].handler({
-        minDistanceKm: 15,
-        maxDistanceKm: 10,
-      });
-      expect(resDist.isError).toBe(true);
-      expect(resDist.content[0].text).toContain("minDistanceKm tidak boleh lebih besar dari maxDistanceKm");
+        const resDur = await harness.callTool("garmin_search_activities", {
+          minDurationMinutes: 60,
+          maxDurationMinutes: 30,
+        });
+        expect(resDur.isError).toBe(true);
+        expect(resDur.content[0].text).toContain(
+          "minDurationMinutes tidak boleh lebih besar dari maxDurationMinutes",
+        );
 
-      const resDur = await registeredTools["garmin_search_activities"].handler({
-        minDurationMinutes: 60,
-        maxDurationMinutes: 30,
-      });
-      expect(resDur.isError).toBe(true);
-      expect(resDur.content[0].text).toContain("minDurationMinutes tidak boleh lebih besar dari maxDurationMinutes");
-
-      const resElev = await registeredTools["garmin_search_activities"].handler({
-        minElevationGainM: 500,
-        maxElevationGainM: 100,
-      });
-      expect(resElev.isError).toBe(true);
-      expect(resElev.content[0].text).toContain("minElevationGainM tidak boleh lebih besar dari maxElevationGainM");
+        const resElev = await harness.callTool("garmin_search_activities", {
+          minElevationGainM: 500,
+          maxElevationGainM: 100,
+        });
+        expect(resElev.isError).toBe(true);
+        expect(resElev.content[0].text).toContain(
+          "minElevationGainM tidak boleh lebih besar dari maxElevationGainM",
+        );
+      } finally {
+        await harness.close();
+      }
     });
 
     it("harus mengonversi satuan ramah LLM ke meter & detik serta membulatkannya dengan benar", async () => {
@@ -128,42 +120,36 @@ describe("Activity Tools (TDD)", () => {
         },
       } as unknown as GarminHttpClient;
 
-      const server = new McpServer({ name: "test-garmin-mcp", version: "0.1.0" });
-      registerActivityTools(server, fakeClient);
+      const harness = await createMcpTestHarness((s) => registerActivityTools(s, fakeClient));
 
-      const registeredTools = (
-        server as unknown as {
-          _registeredTools: Record<
-            string,
-            { handler: (args: unknown) => Promise<{ isError?: boolean; content: Array<{ text: string }> }> }
-          >;
-        }
-      )._registeredTools;
+      try {
+        await harness.callTool("garmin_search_activities", {
+          minDistanceKm: 10.5,
+          maxDistanceKm: 21.0975,
+          minDurationMinutes: 45,
+          maxDurationMinutes: 90.5,
+          minElevationGainM: 50.4,
+          maxElevationGainM: 200.6,
+          eventType: "race",
+          favorite: 1,
+          excludedActivitySubType: ["treadmill_running"],
+          requiredField: ["avgPower"],
+        });
 
-      await registeredTools["garmin_search_activities"].handler({
-        minDistanceKm: 10.5, // -> 10500 m
-        maxDistanceKm: 21.0975, // -> 21098 m (round)
-        minDurationMinutes: 45, // -> 2700 s
-        maxDurationMinutes: 90.5, // -> 5430 s (round)
-        minElevationGainM: 50.4, // -> 50 m
-        maxElevationGainM: 200.6, // -> 201 m
-        eventType: "race",
-        favorite: 1,
-        excludedActivitySubType: ["treadmill_running"],
-        requiredField: ["avgPower"],
-      });
-
-      expect(capturedParams).toBeDefined();
-      expect(capturedParams?.minDistance).toBe(10500);
-      expect(capturedParams?.maxDistance).toBe(21098);
-      expect(capturedParams?.minDuration).toBe(2700);
-      expect(capturedParams?.maxDuration).toBe(5430);
-      expect(capturedParams?.minElevation).toBe(50);
-      expect(capturedParams?.maxElevation).toBe(201);
-      expect(capturedParams?.eventType).toBe("race");
-      expect(capturedParams?.favorite).toBe(1);
-      expect(capturedParams?.excludedActivitySubType).toEqual(["treadmill_running"]);
-      expect(capturedParams?.requiredField).toEqual(["avgPower"]);
+        expect(capturedParams).toBeDefined();
+        expect(capturedParams?.minDistance).toBe(10500);
+        expect(capturedParams?.maxDistance).toBe(21098);
+        expect(capturedParams?.minDuration).toBe(2700);
+        expect(capturedParams?.maxDuration).toBe(5430);
+        expect(capturedParams?.minElevation).toBe(50);
+        expect(capturedParams?.maxElevation).toBe(201);
+        expect(capturedParams?.eventType).toBe("race");
+        expect(capturedParams?.favorite).toBe(1);
+        expect(capturedParams?.excludedActivitySubType).toEqual(["treadmill_running"]);
+        expect(capturedParams?.requiredField).toEqual(["avgPower"]);
+      } finally {
+        await harness.close();
+      }
     });
 
     it("harus meneruskan pesan error HTTP 400 dengan penjelasan ramah", async () => {
@@ -177,26 +163,20 @@ describe("Activity Tools (TDD)", () => {
         },
       } as unknown as GarminHttpClient;
 
-      const server = new McpServer({ name: "test-garmin-mcp", version: "0.1.0" });
-      registerActivityTools(server, fakeClient);
+      const harness = await createMcpTestHarness((s) => registerActivityTools(s, fakeClient));
 
-      const registeredTools = (
-        server as unknown as {
-          _registeredTools: Record<
-            string,
-            { handler: (args: unknown) => Promise<{ isError?: boolean; content: Array<{ text: string }> }> }
-          >;
-        }
-      )._registeredTools;
+      try {
+        const res = await harness.callTool("garmin_search_activities", {
+          activityType: "cycling",
+          activitySubType: "trail_running",
+        });
 
-      const res = await registeredTools["garmin_search_activities"].handler({
-        activityType: "cycling",
-        activitySubType: "trail_running",
-      });
-
-      expect(res.isError).toBe(true);
-      expect(res.content[0].text).toContain("Parameter pencarian tidak valid (HTTP 400)");
-      expect(res.content[0].text).toContain("tipe induk");
+        expect(res.isError).toBe(true);
+        expect(res.content[0].text).toContain("Parameter pencarian tidak valid (HTTP 400)");
+        expect(res.content[0].text).toContain("tipe induk");
+      } finally {
+        await harness.close();
+      }
     });
   });
 
@@ -208,7 +188,6 @@ describe("Activity Tools (TDD)", () => {
         searchActivities: async (p: { start?: number; limit?: number }) => {
           recordedCalls.push({ start: p.start, limit: p.limit });
           if (p.start === 0) {
-            // Halaman 1: 99 aktivitas
             return {
               data: Array.from({ length: 99 }, (_, i) => ({
                 activityId: 1000 + i,
@@ -220,7 +199,6 @@ describe("Activity Tools (TDD)", () => {
             };
           }
           if (p.start === 99) {
-            // Halaman 2: 30 aktivitas (halaman terakhir)
             return {
               data: Array.from({ length: 30 }, (_, i) => ({
                 activityId: 2000 + i,
@@ -235,31 +213,25 @@ describe("Activity Tools (TDD)", () => {
         },
       } as unknown as GarminHttpClient;
 
-      const server = new McpServer({ name: "test-garmin-mcp", version: "0.1.0" });
-      registerActivityTools(server, fakeClient);
+      const harness = await createMcpTestHarness((s) => registerActivityTools(s, fakeClient));
 
-      const registeredTools = (
-        server as unknown as {
-          _registeredTools: Record<
-            string,
-            { handler: (args: unknown) => Promise<{ isError?: boolean; content: Array<{ text: string }> }> }
-          >;
-        }
-      )._registeredTools;
+      try {
+        const res = await harness.callTool("garmin_get_personal_records", {
+          maxActivities: 500,
+        });
 
-      const res = await registeredTools["garmin_get_personal_records"].handler({
-        maxActivities: 500,
-      });
-
-      const data = JSON.parse(res.content[0].text);
-      expect(recordedCalls).toEqual([
-        { start: 0, limit: 99 },
-        { start: 99, limit: 99 },
-      ]);
-      expect(data.totalActivitiesAnalyzed).toBe(129);
-      expect(data.truncated).toBe(false);
-      expect(Array.isArray(data.records)).toBe(true);
-      expect(data.records.length).toBeGreaterThan(0);
+        const data = JSON.parse(res.content[0].text);
+        expect(recordedCalls).toEqual([
+          { start: 0, limit: 99 },
+          { start: 99, limit: 99 },
+        ]);
+        expect(data.totalActivitiesAnalyzed).toBe(129);
+        expect(data.truncated).toBe(false);
+        expect(Array.isArray(data.records)).toBe(true);
+        expect(data.records.length).toBeGreaterThan(0);
+      } finally {
+        await harness.close();
+      }
     });
 
     it("harus berhenti dan menandai truncated: true bila mencapai batas maxActivities", async () => {
@@ -281,146 +253,130 @@ describe("Activity Tools (TDD)", () => {
         },
       } as unknown as GarminHttpClient;
 
-      const server = new McpServer({ name: "test-garmin-mcp", version: "0.1.0" });
-      registerActivityTools(server, fakeClient);
+      const harness = await createMcpTestHarness((s) => registerActivityTools(s, fakeClient));
 
-      const registeredTools = (
-        server as unknown as {
-          _registeredTools: Record<
-            string,
-            { handler: (args: unknown) => Promise<{ isError?: boolean; content: Array<{ text: string }> }> }
-          >;
-        }
-      )._registeredTools;
+      try {
+        const res = await harness.callTool("garmin_get_personal_records", {
+          maxActivities: 150,
+        });
 
-      const res = await registeredTools["garmin_get_personal_records"].handler({
-        maxActivities: 150,
-      });
-
-      const data = JSON.parse(res.content[0].text);
-      expect(recordedCalls).toEqual([
-        { start: 0, limit: 99 },
-        { start: 99, limit: 51 },
-      ]);
-      expect(data.totalActivitiesAnalyzed).toBe(150);
-      expect(data.truncated).toBe(true);
+        const data = JSON.parse(res.content[0].text);
+        expect(recordedCalls).toEqual([
+          { start: 0, limit: 99 },
+          { start: 99, limit: 51 },
+        ]);
+        expect(data.totalActivitiesAnalyzed).toBe(150);
+        expect(data.truncated).toBe(true);
+      } finally {
+        await harness.close();
+      }
     });
   });
 
   describe("garmin_get_activity_details Decoupling Opt-in & Fallback (Commit 6)", () => {
     it("mode auto harus mencoba stream dan menyertakan fallbackReason bila beralih ke splits", async () => {
       const mockClient = new MockGarminClient() as unknown as GarminHttpClient;
-      const server = new McpServer({ name: "test-optin", version: "0.1.0" });
-      registerActivityTools(server, mockClient);
+      const harness = await createMcpTestHarness(
+        (s) => registerActivityTools(s, mockClient),
+        "test-optin",
+      );
 
-      const registered = (
-        server as unknown as {
-          _registeredTools: Record<
-            string,
-            { handler: (args: unknown) => Promise<{ content: Array<{ text: string }> }> }
-          >;
-        }
-      )._registeredTools;
-
-      const res = await registered["garmin_get_activity_details"].handler({
-        activityId: 1001,
-        decouplingMethod: "auto",
-      });
-      const data = JSON.parse(res.content[0].text);
-      expect(data.aerobicDecoupling).toBeDefined();
-      expect(data.aerobicDecoupling.method).toBe("splits");
-      expect(data.aerobicDecoupling.fallbackReason).toContain("Stream telemetri FIT tidak tersedia");
+      try {
+        const res = await harness.callTool("garmin_get_activity_details", {
+          activityId: 1001,
+          decouplingMethod: "auto",
+        });
+        const data = JSON.parse(res.content[0].text);
+        expect(data.aerobicDecoupling).toBeDefined();
+        expect(data.aerobicDecoupling.method).toBe("splits");
+        expect(data.aerobicDecoupling.fallbackReason).toContain(
+          "Stream telemetri FIT tidak tersedia",
+        );
+      } finally {
+        await harness.close();
+      }
     });
   });
 
   describe("Commit 9: Activity ID Coercion & Validation", () => {
     it("harus menerima angka DAN string numerik untuk activityId, dan menolak 'abc' dengan pesan jelas", async () => {
       const mockClient = new MockGarminClient() as unknown as GarminHttpClient;
-      const server = new McpServer({ name: "test-id-coercion", version: "0.2.0" });
-      registerActivityTools(server, mockClient);
+      const harness = await createMcpTestHarness(
+        (s) => registerActivityTools(s, mockClient),
+        "test-id-coercion",
+      );
 
-      const callHandler = server.server._requestHandlers.get("tools/call")!;
+      try {
+        const resNum = await harness.callTool("garmin_get_activity_details", {
+          activityId: 24945473206,
+          decouplingMethod: "splits",
+        });
+        expect(resNum.isError).toBeFalsy();
 
-      // 1. Terima angka murni
-      const resNum = (await callHandler({
-        method: "tools/call",
-        params: {
-          name: "garmin_get_activity_details",
-          arguments: { activityId: 24945473206, decouplingMethod: "splits" },
-        },
-      })) as { isError?: boolean; content: Array<{ text: string }> };
-      expect(resNum.isError).toBeFalsy();
+        const resStr = await harness.callTool("garmin_get_activity_details", {
+          activityId: "24945473206",
+          decouplingMethod: "splits",
+        });
+        expect(resStr.isError).toBeFalsy();
 
-      // 2. Terima string numerik ("24945473206")
-      const resStr = (await callHandler({
-        method: "tools/call",
-        params: {
-          name: "garmin_get_activity_details",
-          arguments: { activityId: "24945473206", decouplingMethod: "splits" },
-        },
-      })) as { isError?: boolean; content: Array<{ text: string }> };
-      expect(resStr.isError).toBeFalsy();
-
-      // 3. Tolak string non-numerik ("abc") dengan pesan jelas
-      const resAbc = (await callHandler({
-        method: "tools/call",
-        params: {
-          name: "garmin_get_activity_details",
-          arguments: { activityId: "abc", decouplingMethod: "splits" },
-        },
-      })) as { isError?: boolean; content: Array<{ text: string }> };
-      expect(resAbc.isError).toBe(true);
-      expect(resAbc.content[0].text).toContain("angka atau string numerik yang valid");
+        const resAbc = await harness.callTool("garmin_get_activity_details", {
+          activityId: "abc",
+          decouplingMethod: "splits",
+        });
+        expect(resAbc.isError).toBe(true);
+        expect(resAbc.content[0].text).toContain("angka atau string numerik yang valid");
+      } finally {
+        await harness.close();
+      }
     });
 
     it("harus mengonversi string numerik pada garmin_compare_activities (activityIdA dan activityIdB)", async () => {
       const mockClient = new MockGarminClient() as unknown as GarminHttpClient;
-      const server = new McpServer({ name: "test-compare-coercion", version: "0.2.0" });
-      registerActivityTools(server, mockClient);
+      const harness = await createMcpTestHarness(
+        (s) => registerActivityTools(s, mockClient),
+        "test-compare-coercion",
+      );
 
-      const callHandler = server.server._requestHandlers.get("tools/call")!;
+      try {
+        const res = await harness.callTool("garmin_compare_activities", {
+          activityIdA: "1001",
+          activityIdB: "1002",
+        });
+        expect(res.isError).toBeFalsy();
 
-      const res = (await callHandler({
-        method: "tools/call",
-        params: {
-          name: "garmin_compare_activities",
-          arguments: { activityIdA: "1001", activityIdB: "1002" },
-        },
-      })) as { isError?: boolean; content: Array<{ text: string }> };
-      expect(res.isError).toBeFalsy();
-
-      const resAbc = (await callHandler({
-        method: "tools/call",
-        params: {
-          name: "garmin_compare_activities",
-          arguments: { activityIdA: "invalid_id", activityIdB: 1002 },
-        },
-      })) as { isError?: boolean; content: Array<{ text: string }> };
-      expect(resAbc.isError).toBe(true);
-      expect(resAbc.content[0].text).toContain("angka atau string numerik yang valid");
+        const resAbc = await harness.callTool("garmin_compare_activities", {
+          activityIdA: "invalid_id",
+          activityIdB: 1002,
+        });
+        expect(resAbc.isError).toBe(true);
+        expect(resAbc.content[0].text).toContain("angka atau string numerik yang valid");
+      } finally {
+        await harness.close();
+      }
     });
 
     it("garmin_search_activities harus menerima fromDate/toDate sebagai alias startDate/endDate", async () => {
       const mockClient = new MockGarminClient() as unknown as GarminHttpClient;
-      const server = new McpServer({ name: "test-search-alias", version: "0.2.0" });
-      registerActivityTools(server, mockClient);
+      const harness = await createMcpTestHarness(
+        (s) => registerActivityTools(s, mockClient),
+        "test-search-alias",
+      );
 
-      const callHandler = server.server._requestHandlers.get("tools/call")!;
-
-      const resAlias = (await callHandler({
-        method: "tools/call",
-        params: {
-          name: "garmin_search_activities",
-          arguments: { fromDate: "2026-10-01", toDate: "2026-10-10", limit: 5 },
-        },
-      })) as { isError?: boolean; content: Array<{ text: string }> };
-      expect(resAlias.isError).toBeFalsy();
+      try {
+        const resAlias = await harness.callTool("garmin_search_activities", {
+          fromDate: "2026-10-01",
+          toDate: "2026-10-10",
+          limit: 5,
+        });
+        expect(resAlias.isError).toBeFalsy();
+      } finally {
+        await harness.close();
+      }
     });
   });
 
   describe("garmin_analyze_activity_window Gating Sandbox vs Live", () => {
     it("harus menghasilkan data sintetis di sandbox mode saat FIT kosong", async () => {
-      const server = new McpServer({ name: "test-act-sandbox", version: "0.2.0" });
       const sandboxClient = {
         isSandboxMode: true,
         downloadActivityFit: vi.fn().mockResolvedValue({
@@ -437,30 +393,28 @@ describe("Activity Tools (TDD)", () => {
         }),
       } as unknown as GarminHttpClient;
 
-      registerActivityTools(server, sandboxClient);
-      const registeredTools = (
-        server as unknown as {
-          _registeredTools: Record<
-            string,
-            { handler: (args: unknown) => Promise<{ isError?: boolean; content: Array<{ text: string }> }> }
-          >;
-        }
-      )._registeredTools;
+      const harness = await createMcpTestHarness(
+        (s) => registerActivityTools(s, sandboxClient),
+        "test-act-sandbox",
+      );
 
-      const res = await registeredTools["garmin_analyze_activity_window"].handler({
-        activityId: 1001,
-        startOffsetSeconds: 0,
-        durationSeconds: 120,
-      });
+      try {
+        const res = await harness.callTool("garmin_analyze_activity_window", {
+          activityId: 1001,
+          startOffsetSeconds: 0,
+          durationSeconds: 120,
+        });
 
-      expect(res.isError).toBeFalsy();
-      const data = JSON.parse(res.content[0].text);
-      expect(data.window.durationSeconds).toBe(120);
-      expect(data.metrics.averageHeartRate).toBeGreaterThan(0);
+        expect(res.isError).toBeFalsy();
+        const data = JSON.parse(res.content[0].text);
+        expect(data.window.durationSeconds).toBe(120);
+        expect(data.metrics.averageHeartRate).toBeGreaterThan(0);
+      } finally {
+        await harness.close();
+      }
     });
 
     it("harus melempar error di live mode saat FIT tidak memuat rekaman stream", async () => {
-      const server = new McpServer({ name: "test-act-live-empty", version: "0.2.0" });
       const liveClient = {
         isSandboxMode: false,
         downloadActivityFit: vi.fn().mockResolvedValue({
@@ -471,30 +425,28 @@ describe("Activity Tools (TDD)", () => {
         }),
       } as unknown as GarminHttpClient;
 
-      registerActivityTools(server, liveClient);
-      const registeredTools = (
-        server as unknown as {
-          _registeredTools: Record<
-            string,
-            { handler: (args: unknown) => Promise<{ isError?: boolean; content: Array<{ text: string }> }> }
-          >;
-        }
-      )._registeredTools;
-
-      const res = await registeredTools["garmin_analyze_activity_window"].handler({
-        activityId: 1001,
-        startOffsetSeconds: 0,
-        durationSeconds: 120,
-      });
-
-      expect(res.isError).toBe(true);
-      expect(res.content[0].text).toBe(
-        "File FIT tidak memuat rekaman telemetri stream untuk aktivitas ini",
+      const harness = await createMcpTestHarness(
+        (s) => registerActivityTools(s, liveClient),
+        "test-act-live-empty",
       );
+
+      try {
+        const res = await harness.callTool("garmin_analyze_activity_window", {
+          activityId: 1001,
+          startOffsetSeconds: 0,
+          durationSeconds: 120,
+        });
+
+        expect(res.isError).toBe(true);
+        expect(res.content[0].text).toBe(
+          "File FIT tidak memuat rekaman telemetri stream untuk aktivitas ini",
+        );
+      } finally {
+        await harness.close();
+      }
     });
 
     it("harus melempar error di live mode saat parsing FIT gagal/korup", async () => {
-      const server = new McpServer({ name: "test-act-live-corrupt", version: "0.2.0" });
       const liveClient = {
         isSandboxMode: false,
         downloadActivityFit: vi.fn().mockResolvedValue({
@@ -505,24 +457,103 @@ describe("Activity Tools (TDD)", () => {
         }),
       } as unknown as GarminHttpClient;
 
-      registerActivityTools(server, liveClient);
-      const registeredTools = (
-        server as unknown as {
-          _registeredTools: Record<
-            string,
-            { handler: (args: unknown) => Promise<{ isError?: boolean; content: Array<{ text: string }> }> }
-          >;
-        }
-      )._registeredTools;
+      const harness = await createMcpTestHarness(
+        (s) => registerActivityTools(s, liveClient),
+        "test-act-live-corrupt",
+      );
 
-      const res = await registeredTools["garmin_analyze_activity_window"].handler({
-        activityId: 1001,
-        startOffsetSeconds: 0,
-        durationSeconds: 120,
-      });
+      try {
+        const res = await harness.callTool("garmin_analyze_activity_window", {
+          activityId: 1001,
+          startOffsetSeconds: 0,
+          durationSeconds: 120,
+        });
 
-      expect(res.isError).toBe(true);
-      expect(res.content[0].text).toContain("Gagal mem-parsing payload FIT:");
+        expect(res.isError).toBe(true);
+        expect(res.content[0].text).toContain("Gagal mem-parsing payload FIT:");
+      } finally {
+        await harness.close();
+      }
+    });
+  });
+
+  describe("Fase 4: Hardening Activity Tools (Propagasi Error FIT & Validasi Batas)", () => {
+    it("harus mempropagasi alasan kegagalan FIT asli ke fallbackReason (auto) dan reliability.reasons (streams)", async () => {
+      const mock = new MockGarminClient();
+      const rateLimitedFitClient = {
+        isSandboxMode: false,
+        getActivityDetails: (id: number) => mock.getActivityDetails(id),
+        downloadActivityFit: vi.fn().mockResolvedValue({
+          error: true,
+          errorCode: "RATE_LIMITED",
+          statusCode: 429,
+          message: "Rate limit FIT 429",
+        }),
+      } as unknown as GarminHttpClient;
+
+      const harness = await createMcpTestHarness((s) =>
+        registerActivityTools(s, rateLimitedFitClient),
+      );
+      try {
+        const resAuto = await harness.callTool("garmin_get_activity_details", {
+          activityId: 1001,
+          decouplingMethod: "auto",
+        });
+        const dataAuto = JSON.parse(resAuto.content[0].text);
+        expect(dataAuto.aerobicDecoupling.method).toBe("splits");
+        expect(dataAuto.aerobicDecoupling.fallbackReason).toContain("Rate limit FIT 429");
+
+        const resStreams = await harness.callTool("garmin_get_activity_details", {
+          activityId: 1001,
+          decouplingMethod: "streams",
+        });
+        const dataStreams = JSON.parse(resStreams.content[0].text);
+        expect(dataStreams.aerobicDecoupling.reliability.reliable).toBe(false);
+        expect(dataStreams.aerobicDecoupling.reliability.reasons[0]).toContain("Rate limit FIT 429");
+      } finally {
+        await harness.close();
+      }
+    });
+
+    it("harus menolak segments > 100, boolean pada startOffsetSeconds, konflik tanggal di search, dan array filter > 50", async () => {
+      const mockClient = new MockGarminClient() as unknown as GarminHttpClient;
+      const harness = await createMcpTestHarness((s) => registerActivityTools(s, mockClient));
+
+      try {
+        const resBadSegments = await harness.callTool("garmin_analyze_activity_window", {
+          activityId: 1001,
+          startOffsetSeconds: 0,
+          durationSeconds: 60,
+          segments: 101,
+        });
+        expect(resBadSegments.isError).toBe(true);
+
+        const resBoolOffset = await harness.callTool("garmin_analyze_activity_window", {
+          activityId: 1001,
+          startOffsetSeconds: true,
+          durationSeconds: 60,
+        });
+        expect(resBoolOffset.isError).toBe(true);
+
+        const resConflictDate = await harness.callTool("garmin_search_activities", {
+          startDate: "2026-10-01",
+          fromDate: "2026-10-02",
+        });
+        expect(resConflictDate.isError).toBe(true);
+
+        const resReversedDate = await harness.callTool("garmin_search_activities", {
+          startDate: "2026-10-10",
+          endDate: "2026-10-01",
+        });
+        expect(resReversedDate.isError).toBe(true);
+
+        const resTooManySubtypes = await harness.callTool("garmin_search_activities", {
+          excludedActivitySubType: Array.from({ length: 51 }, (_, i) => `sub_${i}`),
+        });
+        expect(resTooManySubtypes.isError).toBe(true);
+      } finally {
+        await harness.close();
+      }
     });
   });
 });
