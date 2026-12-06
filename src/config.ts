@@ -35,15 +35,33 @@ function loadDotEnvFallback(): void {
   }
 }
 
+function validateHttpsEndpoint(rawUrl: string, envName: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`${envName} harus berupa URL yang valid.`);
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error(`${envName} wajib menggunakan protokol HTTPS (diterima: ${parsed.protocol}).`);
+  }
+  return rawUrl;
+}
+
 export function loadGarminConfig(): GarminConfig {
   loadDotEnvFallback();
 
   const apiKey = process.env.GARMIN_PERSONAL_API_KEY ?? "";
   const isSandbox = process.env.GARMIN_SANDBOX === "true";
-  const baseUrl = process.env.GARMIN_API_BASE_URL ?? "https://personal.connectapi.garmin.com";
-  const tokenEndpoint =
-    process.env.GARMIN_TOKEN_ENDPOINT ??
-    `${baseUrl}/personalapitoken-service/personal-api/personal-api-key/token`;
+  const baseUrl = validateHttpsEndpoint(
+    process.env.GARMIN_API_BASE_URL || "https://personal.connectapi.garmin.com",
+    "GARMIN_API_BASE_URL",
+  );
+  const tokenEndpoint = validateHttpsEndpoint(
+    process.env.GARMIN_TOKEN_ENDPOINT ||
+      `${baseUrl}/personalapitoken-service/personal-api/personal-api-key/token`,
+    "GARMIN_TOKEN_ENDPOINT",
+  );
   const cacheFilePath =
     process.env.GARMIN_TOKEN_CACHE_PATH ??
     process.env.GARMIN_TOKEN_CACHE_FILE ??
