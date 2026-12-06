@@ -159,4 +159,4 @@ Menjalankan pengujian langsung ke server resmi Garmin Connect menggunakan kreden
 
 ## 📄 Lisensi
 
-Proyek ini dilisensikan di bawah lisensi MIT - lihat berkas [LICENSE](file:///Users/hadidwirsty/Project/garmin-mcp/LICENSE) untuk rincian lengkap.
+Proyek ini dilisensikan di bawah lisensi MIT - lihat berkas [LICENSE](LICENSE) untuk rincian lengkap.
