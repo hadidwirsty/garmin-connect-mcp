@@ -5,12 +5,15 @@ import { describe, expect, it, vi } from "vitest";
 import {
   countInclusiveDays,
   fetchChunkedRange,
-  formatUtcDate,
   mergeBodyBatteryReports,
+  mergeDailyHydration,
+  mergeDailySummariesV2,
   mergeHrvRangeData,
   mergeSleepSummaries,
+  mergeStepsDailyStats,
   mergeStressRange,
   mergeWeightRangeData,
+  mergeWellnessActivitiesRange,
   parseUtcDate,
   RANGE_LIMITS,
   splitDateRange,
@@ -18,10 +21,14 @@ import {
 
 import type {
   GarminBodyBatteryReports,
+  GarminDailyHydration,
+  GarminDailySummariesV2Response,
   GarminHrvRangeData,
   GarminSleepSummaryItem,
+  GarminStepsDailyStat,
   GarminStressRangeItem,
   GarminWeightRangeData,
+  GarminWellnessActivitySummary,
 } from "../src/types/garmin-api.js";
 
 describe("Range Helper & Chunking Engine (TDD)", () => {
@@ -325,7 +332,7 @@ describe("Range Helper & Chunking Engine (TDD)", () => {
           weight: 71.25,
           bmi: 22.4,
           bodyFat: 14.5,
-        } as unknown as number,
+        },
         previousDateWeight: 69.5,
         nextDateWeight: 70.5,
         dailyWeightSummaries: [
@@ -345,7 +352,7 @@ describe("Range Helper & Chunking Engine (TDD)", () => {
 
     it("mergeWeightRangeData harus menyertakan penanda eksplisit aggregatesAvailable: false jika rentang terpecah menjadi multi-chunk", () => {
       const chunk1: GarminWeightRangeData = {
-        totalAverage: { weight: 70.0 } as unknown as number,
+        totalAverage: { weight: 70.0 },
         previousDateWeight: 69.5,
         nextDateWeight: 70.5,
         dailyWeightSummaries: [
@@ -355,7 +362,7 @@ describe("Range Helper & Chunking Engine (TDD)", () => {
       };
 
       const chunk2: GarminWeightRangeData = {
-        totalAverage: { weight: 73.0 } as unknown as number,
+        totalAverage: { weight: 73.0 },
         previousDateWeight: 71.0,
         nextDateWeight: 74.0,
         dailyWeightSummaries: [
@@ -427,6 +434,95 @@ describe("Range Helper & Chunking Engine (TDD)", () => {
 
       const merged = mergeStressRange([chunk1, chunk2]);
       expect(merged.map((s) => s.calendarDate)).toEqual(["2026-10-04", "2026-10-05"]);
+    });
+  });
+
+  describe("4. Fase 2: Perbaikan Adaptive Bisection, Fail-Fast maxRequests & Merge Helpers", () => {
+    it("TIDAK boleh memicu adaptive bisection saat menerima NETWORK_ERROR (statusCode undefined)", async () => {
+      const fetchFn = vi.fn().mockResolvedValue({
+        error: true,
+        errorCode: "NETWORK_ERROR",
+        message: "Connection timed out",
+      });
+
+      const res = await fetchChunkedRange({
+        endpoint: "/hrv-service/hrv/daily/{fromDate}/{toDate}",
+        startDate: "2026-09-01",
+        endDate: "2026-10-31",
+        adaptive: true,
+        fetchFn,
+        mergeFn: mergeHrvRangeData,
+      });
+
+      expect("error" in res && res.error).toBe(true);
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+    });
+
+    it("harus fail-fast dengan 0 request jika jumlah chunk awal melebihi maxRequests", async () => {
+      const fetchFn = vi.fn();
+
+      const res = await fetchChunkedRange({
+        endpoint: "/usersummary-service/stats/steps/daily/{startDate}/{endDate}",
+        startDate: "2024-01-01",
+        endDate: "2026-09-27", // 1001 hari (> 20 * 28 = 560 hari)
+        maxDays: 28,
+        maxRequests: 20,
+        fetchFn,
+        mergeFn: mergeStepsDailyStats,
+      });
+
+      expect("error" in res && res.error).toBe(true);
+      expect(fetchFn).not.toHaveBeenCalled();
+    });
+
+    it("mergeStepsDailyStats, mergeDailyHydration, mergeDailySummariesV2, dan mergeWellnessActivitiesRange harus mendeduplikasi dan mengurutkan", () => {
+      const steps1: GarminStepsDailyStat[] = [
+        { calendarDate: "2026-10-02", totalSteps: 9000 },
+      ];
+      const steps2: GarminStepsDailyStat[] = [
+        { calendarDate: "2026-10-02", totalSteps: 9000 },
+        { calendarDate: "2026-10-01", totalSteps: 7500 },
+      ];
+      expect(mergeStepsDailyStats([steps1, steps2]).map((s) => s.calendarDate)).toEqual([
+        "2026-10-01",
+        "2026-10-02",
+      ]);
+
+      const hyd1: GarminDailyHydration[] = [{ calendarDate: "2026-10-03", valueInML: 2200 }];
+      const hyd2: GarminDailyHydration[] = [
+        { calendarDate: "2026-10-01", valueInML: 1800 },
+        { calendarDate: "2026-10-03", valueInML: 2200 },
+      ];
+      expect(mergeDailyHydration([hyd1, hyd2]).map((h) => h.calendarDate)).toEqual([
+        "2026-10-01",
+        "2026-10-03",
+      ]);
+
+      const sum1: GarminDailySummariesV2Response = {
+        data: [{ calendarDate: "2026-10-02" }],
+      };
+      const sum2: GarminDailySummariesV2Response = {
+        data: [
+          { calendarDate: "2026-10-01" },
+          { calendarDate: "2026-10-02" },
+        ],
+      };
+      expect(mergeDailySummariesV2([sum1, sum2]).data?.map((d) => d.calendarDate)).toEqual([
+        "2026-10-01",
+        "2026-10-02",
+      ]);
+
+      const act1: GarminWellnessActivitySummary[] = [
+        { activityUuid: "u2", calendarDate: "2026-10-02", startTimestampGMT: "2026-10-02T05:30:00" },
+      ];
+      const act2: GarminWellnessActivitySummary[] = [
+        { activityUuid: "u1", calendarDate: "2026-10-01", startTimestampGMT: "2026-10-01T05:30:00" },
+        { activityUuid: "u2", calendarDate: "2026-10-02", startTimestampGMT: "2026-10-02T05:30:00" },
+      ];
+      expect(mergeWellnessActivitiesRange([act1, act2]).map((a) => a.activityUuid)).toEqual([
+        "u1",
+        "u2",
+      ]);
     });
   });
 });

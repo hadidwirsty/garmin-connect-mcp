@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { GarminHttpClient } from "../src/client/garmin-client.js";
 import { GarminAuthError } from "../src/client/auth.js";
+import { GARMIN_ENDPOINTS, buildEndpoint } from "../src/client/endpoints.js";
+import { GarminHttpClient } from "../src/client/garmin-client.js";
 
 import type { GarminAuthManager } from "../src/client/auth.js";
 
@@ -713,6 +714,225 @@ describe("GarminHttpClient (TDD)", () => {
       expect(result).toEqual({
         data: { calendarDate: "2026-10-25", totalSteps: 12000 },
       });
+    });
+
+    it("buildEndpoint harus melakukan URL-encoding pada parameter path agar aman dari traversal dan karakter khusus", () => {
+      const built = buildEndpoint(GARMIN_ENDPOINTS.HRV_DAILY, {
+        calendarDate: "../../userprofile?admin=true#frag",
+      });
+      expect(built).toBe(
+        "/hrv-service/hrv/..%2F..%2Fuserprofile%3Fadmin%3Dtrue%23frag",
+      );
+      expect(built).not.toContain("../");
+      expect(built).not.toContain("?admin");
+    });
+  });
+
+  describe("Fase 2: Hardening GarminHttpClient (Size Cap, Redirect, Empty Array & Sanitasi)", () => {
+    it("harus mengembalikan [] (bukan {}) saat searchActivities menerima respons 204 atau body kosong", async () => {
+      const mockAuthManager = {
+        getAccessToken: vi.fn().mockResolvedValue("test_token"),
+        invalidateToken: vi.fn(),
+      } as unknown as GarminAuthManager;
+
+      const mockFetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 204,
+        statusText: "No Content",
+        headers: new Headers(),
+        text: async () => "",
+      });
+
+      const client = new GarminHttpClient({
+        baseUrl: "https://personal.connectapi.garmin.com",
+        authManager: mockAuthManager,
+        fetchFn: mockFetch as unknown as typeof fetch,
+        isSandbox: false,
+      });
+
+      const result = await client.searchActivities({ activityType: "running" });
+      expect(result).toEqual({ data: [] });
+      expect(mockFetch.mock.calls[0][1]).toMatchObject({ redirect: "error" });
+    });
+
+    it("harus menolak downloadActivityFit jika Content-Length atau byteLength melebihi 25 MB", async () => {
+      const mockAuthManager = {
+        getAccessToken: vi.fn().mockResolvedValue("test_token"),
+        invalidateToken: vi.fn(),
+      } as unknown as GarminAuthManager;
+
+      const arrayBufferSpy = vi.fn();
+      const mockFetchByHeader = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-length": String(26 * 1024 * 1024) }),
+        arrayBuffer: arrayBufferSpy,
+      });
+
+      const client1 = new GarminHttpClient({
+        baseUrl: "https://personal.connectapi.garmin.com",
+        authManager: mockAuthManager,
+        fetchFn: mockFetchByHeader as unknown as typeof fetch,
+        isSandbox: false,
+      });
+
+      const res1 = await client1.downloadActivityFit(12345);
+      expect("error" in res1 && res1.error).toBe(true);
+      expect(arrayBufferSpy).not.toHaveBeenCalled();
+
+      const oversizedBuffer = new ArrayBuffer(25 * 1024 * 1024 + 1);
+      const mockFetchByBuffer = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        arrayBuffer: async () => oversizedBuffer,
+      });
+
+      const client2 = new GarminHttpClient({
+        baseUrl: "https://personal.connectapi.garmin.com",
+        authManager: mockAuthManager,
+        fetchFn: mockFetchByBuffer as unknown as typeof fetch,
+        isSandbox: false,
+      });
+
+      const res2 = await client2.downloadActivityFit(12345);
+      expect("error" in res2 && res2.error).toBe(true);
+    });
+
+    it("harus menyamarkan token/API key pada error catch refresh 401 dan memotong body error panjang", async () => {
+      const secretApiKey = "secret_api_key_sentinel_999";
+      const secretToken = "secret_bearer_token_sentinel_888";
+
+      const mockAuthManager = {
+        getAccessToken: vi
+          .fn()
+          .mockResolvedValueOnce(secretToken)
+          .mockRejectedValueOnce(new Error(`Refresh fail key=${secretApiKey} token=${secretToken}`)),
+        invalidateToken: vi.fn(),
+        getApiKey: () => secretApiKey,
+      } as unknown as GarminAuthManager;
+
+      const mockFetch401 = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 401,
+        statusText: "Unauthorized",
+        text: async () => "Expired",
+      });
+
+      const client1 = new GarminHttpClient({
+        baseUrl: "https://personal.connectapi.garmin.com",
+        authManager: mockAuthManager,
+        fetchFn: mockFetch401 as unknown as typeof fetch,
+        isSandbox: false,
+      });
+
+      const res401 = await client1.getDailySummary("2026-10-25");
+      expect("error" in res401 && res401.error).toBe(true);
+      if ("error" in res401) {
+        expect(res401.message).not.toContain(secretApiKey);
+        expect(res401.message).not.toContain(secretToken);
+        expect(res401.message).toContain("[REDACTED]");
+      }
+
+      const mockAuthOk = {
+        getAccessToken: vi.fn().mockResolvedValue(secretToken),
+        invalidateToken: vi.fn(),
+        getApiKey: () => secretApiKey,
+      } as unknown as GarminAuthManager;
+
+      const mockFetchLongBody = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 400,
+        statusText: "Bad Request",
+        headers: new Headers(),
+        text: async () => "A".repeat(10_000),
+      });
+
+      const client2 = new GarminHttpClient({
+        baseUrl: "https://personal.connectapi.garmin.com",
+        authManager: mockAuthOk,
+        fetchFn: mockFetchLongBody as unknown as typeof fetch,
+        isSandbox: false,
+      });
+
+      const res400 = await client2.getDailySummary("2026-10-25");
+      expect("error" in res400 && res400.error).toBe(true);
+      if ("error" in res400) {
+        expect((res400.message.match(/A/g) ?? []).length).toBeLessThanOrEqual(600);
+        expect(res400.message.length).toBeLessThan(750);
+      }
+    });
+
+    it("harus mengembalikan NETWORK_ERROR / UPSTREAM_ERROR ter-sanitasi saat pembacaan body HTTP 200 gagal", async () => {
+      const secretApiKey = "secret_api_key_body_fail";
+      const secretToken = "secret_bearer_token_body_fail";
+      const mockAuthManager = {
+        getAccessToken: vi.fn().mockResolvedValue(secretToken),
+        invalidateToken: vi.fn(),
+        getApiKey: () => secretApiKey,
+      } as unknown as GarminAuthManager;
+
+      const mockFetchArrayBufErr = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        arrayBuffer: async () => {
+          throw new Error(`stream reset token=${secretToken} key=${secretApiKey}`);
+        },
+      });
+      const clientFit = new GarminHttpClient({
+        baseUrl: "https://personal.connectapi.garmin.com",
+        authManager: mockAuthManager,
+        fetchFn: mockFetchArrayBufErr as unknown as typeof fetch,
+        isSandbox: false,
+      });
+      const fitRes = await clientFit.downloadActivityFit(12345);
+      expect("error" in fitRes && fitRes.error).toBe(true);
+      if ("error" in fitRes) {
+        expect(fitRes.errorCode).toBe("NETWORK_ERROR");
+        expect(fitRes.message).not.toContain(secretToken);
+        expect(fitRes.message).not.toContain(secretApiKey);
+      }
+
+      const mockFetchTextErr = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => {
+          throw new Error("premature close");
+        },
+      });
+      const clientText = new GarminHttpClient({
+        baseUrl: "https://personal.connectapi.garmin.com",
+        authManager: mockAuthManager,
+        fetchFn: mockFetchTextErr as unknown as typeof fetch,
+        isSandbox: false,
+      });
+      const textRes = await clientText.getDailySummary("2026-10-25");
+      expect("error" in textRes && textRes.error).toBe(true);
+      if ("error" in textRes) {
+        expect(textRes.errorCode).toBe("NETWORK_ERROR");
+      }
+
+      const mockFetchJsonErr = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => {
+          throw new SyntaxError("Unexpected token");
+        },
+      });
+      const clientJson = new GarminHttpClient({
+        baseUrl: "https://personal.connectapi.garmin.com",
+        authManager: mockAuthManager,
+        fetchFn: mockFetchJsonErr as unknown as typeof fetch,
+        isSandbox: false,
+      });
+      const jsonRes = await clientJson.getDailySummary("2026-10-25");
+      expect("error" in jsonRes && jsonRes.error).toBe(true);
+      if ("error" in jsonRes) {
+        expect(jsonRes.errorCode).toBe("UPSTREAM_ERROR");
+      }
     });
   });
 });

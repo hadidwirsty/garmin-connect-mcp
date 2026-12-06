@@ -48,7 +48,7 @@ export function buildEndpoint(
 ): string {
   let endpoint = template;
   for (const [key, val] of Object.entries(params)) {
-    endpoint = endpoint.replace(`{${key}}`, String(val));
+    endpoint = endpoint.replace(`{${key}}`, encodeURIComponent(String(val)));
   }
   return endpoint;
 }

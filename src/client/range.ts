@@ -169,99 +169,56 @@ export function splitDateRange(start: string, end: string, maxDays: number): Dat
 // MERGE FUNCTIONS PER ENDPOINT (Menjaga integritas bentuk data asli)
 // ============================================================================
 
-export function mergeSleepSummaries(
-  chunks: GarminSleepSummaryItem[][],
-): GarminSleepSummaryItem[] {
-  const seenDates = new Set<string>();
-  const merged: GarminSleepSummaryItem[] = [];
+function mergeUniqueByKey<T>(
+  chunks: T[][],
+  getKey: (item: T) => string | undefined,
+): T[] {
+  const seenKeys = new Set<string>();
+  const merged: T[] = [];
 
   for (const chunk of chunks) {
     if (!Array.isArray(chunk)) continue;
     for (const item of chunk) {
-      if (item && item.calendarDate && !seenDates.has(item.calendarDate)) {
-        seenDates.add(item.calendarDate);
+      if (!item) continue;
+      const key = getKey(item);
+      if (key && !seenKeys.has(key)) {
+        seenKeys.add(key);
         merged.push(item);
       }
     }
   }
 
-  return merged.sort((a, b) => a.calendarDate.localeCompare(b.calendarDate));
+  return merged.sort((a, b) => (getKey(a) ?? "").localeCompare(getKey(b) ?? ""));
+}
+
+export function mergeSleepSummaries(
+  chunks: GarminSleepSummaryItem[][],
+): GarminSleepSummaryItem[] {
+  return mergeUniqueByKey(chunks, (item) => item.calendarDate);
 }
 
 export function mergeBodyBatteryReports(
   chunks: GarminBodyBatteryReports[],
 ): GarminBodyBatteryReports {
-  const seenDates = new Set<string>();
-  const merged: GarminBodyBatteryReports = [];
-
-  for (const chunk of chunks) {
-    if (!Array.isArray(chunk)) continue;
-    for (const item of chunk) {
-      if (item && item.date && !seenDates.has(item.date)) {
-        seenDates.add(item.date);
-        merged.push(item);
-      }
-    }
-  }
-
-  return merged.sort((a, b) => a.date.localeCompare(b.date));
+  return mergeUniqueByKey(chunks, (item) => item.date);
 }
 
 export function mergeStressRange(
   chunks: GarminStressRangeItem[][],
 ): GarminStressRangeItem[] {
-  const seenDates = new Set<string>();
-  const merged: GarminStressRangeItem[] = [];
-
-  for (const chunk of chunks) {
-    if (!Array.isArray(chunk)) continue;
-    for (const item of chunk) {
-      if (item && item.calendarDate && !seenDates.has(item.calendarDate)) {
-        seenDates.add(item.calendarDate);
-        merged.push(item);
-      }
-    }
-  }
-
-  return merged.sort((a, b) => a.calendarDate.localeCompare(b.calendarDate));
+  return mergeUniqueByKey(chunks, (item) => item.calendarDate);
 }
 
 export function mergeStepsDailyStats(
   chunks: GarminStepsDailyStat[][],
 ): GarminStepsDailyStat[] {
-  const seenDates = new Set<string>();
-  const merged: GarminStepsDailyStat[] = [];
-
-  for (const chunk of chunks) {
-    if (!Array.isArray(chunk)) continue;
-    for (const item of chunk) {
-      if (item && item.calendarDate && !seenDates.has(item.calendarDate)) {
-        seenDates.add(item.calendarDate);
-        merged.push(item);
-      }
-    }
-  }
-
-  return merged.sort((a, b) => a.calendarDate.localeCompare(b.calendarDate));
+  return mergeUniqueByKey(chunks, (item) => item.calendarDate);
 }
 
 export function mergeDailyHydration(
   chunks: GarminDailyHydration[][],
 ): GarminDailyHydration[] {
-  const seenDates = new Set<string>();
-  const merged: GarminDailyHydration[] = [];
-
-  for (const chunk of chunks) {
-    if (!Array.isArray(chunk)) continue;
-    for (const item of chunk) {
-      if (item && item.calendarDate && !seenDates.has(item.calendarDate)) {
-        seenDates.add(item.calendarDate);
-        merged.push(item);
-      }
-    }
-  }
-
-  return merged.sort((a, b) => a.calendarDate.localeCompare(b.calendarDate));
+  return mergeUniqueByKey(chunks, (item) => item.calendarDate);
 }
 
 export function mergeDailySummariesV2(
@@ -440,6 +397,15 @@ export async function fetchChunkedRange<T>(
   const effectiveMaxDays =
     overrideMaxDays ?? (limitConfig?.source === "spec" ? limitConfig.maxDays : undefined);
 
+  // Fail-fast sebelum alokasi chunk atau pemanggilan jaringan jika melebihi maxRequests
+  const totalDays = countInclusiveDays(startDate, endDate);
+  if (effectiveMaxDays && Math.ceil(totalDays / effectiveMaxDays) > maxRequests) {
+    return {
+      error: true,
+      message: `Rentang tanggal ${startDate} s.d. ${endDate} (${totalDays} hari) membutuhkan ${Math.ceil(totalDays / effectiveMaxDays)} request, melebihi batas maksimum ${maxRequests} request.`,
+    };
+  }
+
   // Jika effectiveMaxDays ada (mis. spec resmi), lakukan pra-pemecahan.
   // Jika adaptive, coba rentang penuh (1 chunk) terlebih dahulu!
   const initialChunks: DateRangeChunk[] = effectiveMaxDays
@@ -471,7 +437,7 @@ export async function fetchChunkedRange<T>(
 
     // Jika terjadi error HTTP 400, mode adaptive aktif, rentang > 1 hari, dan belum mencapai maxDepth:
     const days = countInclusiveDays(start, end);
-    const isBadRange = res.statusCode === 400 || (res.statusCode === undefined && depth < maxDepth);
+    const isBadRange = res.statusCode === 400 || res.errorCode === "BAD_REQUEST";
 
     if (adaptive && isBadRange && days > 1 && depth < maxDepth) {
       const startMs = parseUtcDate(start);

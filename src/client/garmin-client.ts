@@ -3,7 +3,13 @@
  * Menangani otomatisasi autentikasi Bearer, error handling, retry 401, dan mode sandbox.
  */
 
-import { GarminAuthError, GarminAuthManager, sanitizeMessage } from "./auth.js";
+import {
+  GarminAuthError,
+  GarminAuthManager,
+  MAX_ERROR_BODY_LENGTH,
+  sanitizeMessage,
+  truncateSanitizedBody,
+} from "./auth.js";
 import { GARMIN_ENDPOINTS, buildEndpoint } from "./endpoints.js";
 import { MockGarminClient } from "./mock-client.js";
 import {
@@ -45,6 +51,7 @@ import type { ApiResult, GarminErrorCode } from "../types/mcp.js";
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
 export const DEFAULT_RETRY_BACKOFF_MS = 300;
+export const MAX_FIT_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 export const RETRYABLE_HTTP_STATUSES = new Set([502, 503, 504]);
 
 export interface SearchActivitiesParams {
@@ -113,6 +120,7 @@ export class GarminHttpClient {
         string | number | boolean | Array<string | number> | undefined
       >;
       responseType?: "json" | "arrayBuffer";
+      emptyValue?: T;
     } = {},
   ): Promise<ApiResult<T>> {
     const url = new URL(endpoint, this.baseUrl);
@@ -142,6 +150,7 @@ export class GarminHttpClient {
       return this.fetchFn(url.toString(), {
         method: "GET",
         headers,
+        redirect: "error",
         signal,
       });
     };
@@ -250,7 +259,11 @@ export class GarminHttpClient {
         return {
           error: true,
           errorCode: "AUTH_KEY_REJECTED",
-          message: `Gagal memperbarui token setelah 401: ${err instanceof Error ? err.message : String(err)}`,
+          message: sanitizeMessage(
+            `Gagal memperbarui token setelah 401: ${err instanceof Error ? err.message : String(err)}`,
+            token,
+            this.authManager.getApiKey?.(),
+          ),
         };
       }
 
@@ -283,10 +296,18 @@ export class GarminHttpClient {
 
     if (!response.ok) {
       const errorText = await response.text().catch(() => "");
-      const sanitizedBody = sanitizeMessage(errorText, token, this.authManager.getApiKey?.());
+      const sanitizedBody = truncateSanitizedBody(
+        errorText,
+        MAX_ERROR_BODY_LENGTH,
+        token,
+        this.authManager.getApiKey?.(),
+      );
 
       if (response.status === 429) {
-        const retryAfter = response.headers?.get?.("Retry-After");
+        const rawRetryAfter = response.headers?.get?.("Retry-After");
+        const retryAfter = rawRetryAfter
+          ? truncateSanitizedBody(rawRetryAfter, 64, token, this.authManager.getApiKey?.())
+          : undefined;
         const retryInfoId = retryAfter
           ? ` Silakan coba lagi setelah ${retryAfter} detik.`
           : ` Silakan coba lagi beberapa saat kemudian.`;
@@ -297,7 +318,7 @@ export class GarminHttpClient {
           error: true,
           errorCode: "RATE_LIMITED",
           statusCode: 429,
-          retryAfter: retryAfter ?? undefined,
+          retryAfter,
           message: `Batas laju permintaan terlampaui (HTTP 429).${retryInfoId} / Rate limit exceeded (HTTP 429).${retryInfoEn}`,
         };
       }
@@ -328,20 +349,73 @@ export class GarminHttpClient {
     }
 
     if (options.responseType === "arrayBuffer") {
-      const buffer = await response.arrayBuffer();
+      const contentLengthHeader = response.headers?.get?.("content-length");
+      if (contentLengthHeader) {
+        const parsedLength = Number(contentLengthHeader);
+        if (Number.isFinite(parsedLength) && parsedLength > MAX_FIT_DOWNLOAD_BYTES) {
+          return {
+            error: true,
+            errorCode: "UPSTREAM_ERROR",
+            message: `Ukuran file FIT (${parsedLength} byte) melebihi batas keamanan ${MAX_FIT_DOWNLOAD_BYTES} byte.`,
+          };
+        }
+      }
+      let buffer: ArrayBuffer;
+      try {
+        buffer = await response.arrayBuffer();
+      } catch (err) {
+        const safeErr = sanitizeMessage(
+          err instanceof Error ? err.message : String(err),
+          token,
+          this.authManager.getApiKey?.(),
+        );
+        return {
+          error: true,
+          errorCode: "NETWORK_ERROR",
+          message: `Gagal membaca data biner FIT dari server Garmin: ${safeErr} / Failed to read FIT binary payload from Garmin server: ${safeErr}`,
+        };
+      }
+      if (buffer.byteLength > MAX_FIT_DOWNLOAD_BYTES) {
+        return {
+          error: true,
+          errorCode: "UPSTREAM_ERROR",
+          message: `Ukuran file FIT (${buffer.byteLength} byte) melebihi batas keamanan ${MAX_FIT_DOWNLOAD_BYTES} byte.`,
+        };
+      }
       return { data: buffer as unknown as T };
     }
 
     let text = "";
     if (typeof response.text === "function") {
-      text = await response.text();
+      try {
+        text = await response.text();
+      } catch (err) {
+        const safeErr = sanitizeMessage(
+          err instanceof Error ? err.message : String(err),
+          token,
+          this.authManager.getApiKey?.(),
+        );
+        return {
+          error: true,
+          errorCode: "NETWORK_ERROR",
+          message: `Gagal membaca respons teks dari server Garmin: ${safeErr} / Failed to read response body from Garmin server: ${safeErr}`,
+        };
+      }
     } else if (typeof response.json === "function") {
-      const json = await response.json();
-      return { data: json as T };
+      try {
+        const json = await response.json();
+        return { data: json as T };
+      } catch {
+        return {
+          error: true,
+          errorCode: "UPSTREAM_ERROR",
+          message: `Gagal mem-parsing respons JSON dari Garmin API (HTTP ${response.status}). / Failed to parse JSON response from Garmin API (HTTP ${response.status}).`,
+        };
+      }
     }
 
     if (!text || text.trim() === "") {
-      return { data: {} as T };
+      return { data: (options.emptyValue ?? {}) as T };
     }
 
     try {
@@ -377,6 +451,7 @@ export class GarminHttpClient {
       fetchFn: (s, e) =>
         this.request<GarminBodyBatteryReports>(GARMIN_ENDPOINTS.BODY_BATTERY, {
           params: { startDate: s, endDate: e, chunks },
+          emptyValue: [],
         }),
       mergeFn: mergeBodyBatteryReports,
     });
@@ -398,7 +473,9 @@ export class GarminHttpClient {
 
   public async getHeartRateZones(): Promise<ApiResult<GarminHeartRateZone[]>> {
     if (this.isSandbox) return this.mockClient.getHeartRateZones();
-    return this.request<GarminHeartRateZone[]>(GARMIN_ENDPOINTS.HEART_RATE_ZONES);
+    return this.request<GarminHeartRateZone[]>(GARMIN_ENDPOINTS.HEART_RATE_ZONES, {
+      emptyValue: [],
+    });
   }
 
   public async searchActivities(
@@ -408,6 +485,7 @@ export class GarminHttpClient {
     return this.request<GarminActivitySummary[]>(
       GARMIN_ENDPOINTS.ACTIVITIES_SEARCH,
       {
+        emptyValue: [],
         params: {
           start: params.start,
           limit: params.limit,
@@ -489,6 +567,7 @@ export class GarminHttpClient {
       fetchFn: (s, e) =>
         this.request<GarminSleepSummaryItem[]>(GARMIN_ENDPOINTS.SLEEP_SUMMARIES_RANGE, {
           params: { startDate: s, endDate: e },
+          emptyValue: [],
         }),
       mergeFn: mergeSleepSummaries,
     });
@@ -504,6 +583,7 @@ export class GarminHttpClient {
       fetchFn: (s, e) =>
         this.request<GarminHrvRangeData>(
           buildEndpoint(GARMIN_ENDPOINTS.HRV_RANGE, { fromDate: s, toDate: e }),
+          { emptyValue: { hrvSummaries: [] } },
         ),
       mergeFn: mergeHrvRangeData,
     });
@@ -521,6 +601,7 @@ export class GarminHttpClient {
       fetchFn: (s, e) =>
         this.request<GarminStressRangeItem[]>(
           buildEndpoint(GARMIN_ENDPOINTS.STRESS_RANGE, { startDate: s, endDate: e }),
+          { emptyValue: [] },
         ),
       mergeFn: mergeStressRange,
     });
@@ -539,6 +620,7 @@ export class GarminHttpClient {
       fetchFn: (s, e) =>
         this.request<GarminWeightRangeData>(
           buildEndpoint(GARMIN_ENDPOINTS.WEIGHT_RANGE, { startDate: s, endDate: e }),
+          { emptyValue: { dailyWeightSummaries: [] } },
         ),
       mergeFn: mergeWeightRangeData,
     });
@@ -548,6 +630,7 @@ export class GarminHttpClient {
     if (this.isSandbox) return this.mockClient.getActivityWorkouts(activityId);
     return this.request<GarminWorkoutSummary[]>(
       buildEndpoint(GARMIN_ENDPOINTS.ACTIVITY_WORKOUTS, { activityId }),
+      { emptyValue: [] },
     );
   }
 
@@ -563,6 +646,7 @@ export class GarminHttpClient {
       fetchFn: (s, e) =>
         this.request<GarminStepsDailyStat[]>(
           buildEndpoint(GARMIN_ENDPOINTS.STEPS_RANGE, { startDate: s, endDate: e }),
+          { emptyValue: [] },
         ),
       mergeFn: mergeStepsDailyStats,
     });
@@ -580,6 +664,7 @@ export class GarminHttpClient {
       fetchFn: (s, e) =>
         this.request<GarminDailyHydration[]>(
           buildEndpoint(GARMIN_ENDPOINTS.HYDRATION_RANGE, { startDate: s, endDate: e }),
+          { emptyValue: [] },
         ),
       mergeFn: mergeDailyHydration,
     });
@@ -597,6 +682,7 @@ export class GarminHttpClient {
       fetchFn: (s, e) =>
         this.request<GarminDailySummariesV2Response>(GARMIN_ENDPOINTS.DAILY_SUMMARIES_V2, {
           params: { startDate: s, endDate: e },
+          emptyValue: { data: [] },
         }),
       mergeFn: mergeDailySummariesV2,
     });
@@ -615,6 +701,7 @@ export class GarminHttpClient {
       fetchFn: (s, e) =>
         this.request<GarminWellnessActivitySummary[]>(
           buildEndpoint(GARMIN_ENDPOINTS.WELLNESS_ACTIVITIES_RANGE, { fromDate: s, untilDate: e }),
+          { emptyValue: [] },
         ),
       mergeFn: mergeWellnessActivitiesRange,
     });
