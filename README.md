@@ -12,13 +12,13 @@ Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.co
    - Mengekstrak estimasi VO2 Max presisi tinggi dengan 2 angka di belakang desimal langsung dari struktur biner FIT pesan global 140 field 7 (`vo2_max`, skala `(raw * 3.5) / 65536`), mendeteksi fluktuasi kebugaran kardiorespirasi halus yang biasanya dibulatkan oleh aplikasi Garmin Connect standar.
    - *Asal-Usul & Transparansi*: Pesan 140 tidak terdokumentasi di SDK publik; rumus skala `(raw * 3.5) / 65536` berasal dari pengetahuan komunitas yang tidak ditautkan ke sumber spesifik; tidak diverifikasi terhadap sumber independen.
 2. **Head-to-Head Activity Comparison (`garmin_compare_activities`)**:
-   - Membandingkan dua sesi lari secara menyeluruh: *pace delta*, *heart rate delta*, *cadence delta*, *elevation gain*, serta *Efficiency Factor* ($EF = \frac{\text{Speed}}{\text{HR}}$) untuk evaluasi progres periodisasi latihan yang obyektif.
+   - Membandingkan dua sesi lari secara menyeluruh: *pace delta*, *heart rate delta*, *cadence delta*, *elevation gain*, serta *Efficiency Factor* ($EF = \frac{\text{Kecepatan (m/menit)}}{\text{HR (bpm)}}$) untuk evaluasi progres periodisasi latihan yang obyektif.
 3. **Automated Personal Records & Best Efforts (`garmin_get_personal_records`)**:
    - Memindai riwayat aktivitas lari dan mengidentifikasi rekor terbaik (Best Efforts) untuk jarak 1K, 5K, 10K, Half Marathon, Marathon, dan *Longest Run* dari ringkasan keseluruhan aktivitas (*top-level activity summary*) yang total jaraknya berada dalam toleransi GPS perlombaan.
    - *Batasan*: Algoritma mengevaluasi durasi total sesi lari penuh, bukan kalkulasi *rolling window* atau *split* di dalam aktivitas (misal: 5K tercepat di tengah lari 15K tidak dihitung sebagai rekor 5K). Paginasi otomatis menelusuri riwayat hingga batas `maxActivities` (default: 1000).
 4. **Cardiac Drift / Aerobic Decoupling Analysis**:
    - Menghitung *Aerobic Decoupling* ($Speed:HR$) untuk mendeteksi kelelahan kardiovaskular laten atau kebutuhan hidrasi:
-     - **Metode**: Menggunakan data telemetri stream per-detik dari file FIT (`method: "streams"`) sebagai sumber utama. Sampel dengan kecepatan hampir nol (< 0.5 m/s) dan sampel dengan data HR kosong secara otomatis dieksklusikan. Jika file stream tidak tersedia, sistem beralih ke ringkasan split/lap per kilometer (`method: "splits"`).
+     - **Metode**: Secara default (`decouplingMethod: "splits"`), analisis dihitung cepat dari ringkasan split/lap per kilometer agar hemat latensi tanpa request ekstra. Bila diaktifkan (`decouplingMethod: "streams"` atau `"auto"`), sistem mengunduh data telemetri stream per-detik dari file FIT (mengecualikan sampel berhenti < 0.5 m/s dan HR kosong), dan pada mode `"auto"` beralih ke splits disertai `fallbackReason` bila FIT tidak tersedia.
      - **Rumus**:
        - *Efficiency Factor*: $EF = \frac{\text{Rata-rata Kecepatan (m/s)}}{\text{Rata-rata Denyut Jantung (bpm)}}$
        - *Decoupling %*: $\text{Decoupling} = \frac{EF_1 - EF_2}{EF_1} \times 100$ (nilai positif mengindikasikan penurunan efisiensi / cardiac drift pada paruh kedua).
@@ -63,7 +63,7 @@ Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.co
 | **Energi & Stres** | `garmin_get_body_battery` | Fluktuasi energi & *intraday chunks*, batas OpenAPI 31 hari per request, otomatis dipecah (*chunked*) (`startDate`, `endDate`, `chunks`). |
 | | `garmin_get_stress_range` | Riwayat stres harian dalam rentang tanggal, batas OpenAPI 28 hari per request, otomatis dipecah (*chunked*) (`startDate`, `endDate`). |
 | **HRV & Jantung** | `garmin_get_hrv_data` | Status HRV semalam, rMSSD, dan garis dasar 7-hari (`date`: YYYY-MM-DD). |
-| | `garmin_get_hrv_range` | Riwayat status HRV multi-hari secara adaptif (`fromDate`, `toDate`). |
+| | `garmin_get_hrv_range` | Riwayat status HRV multi-hari secara adaptif (`startDate`, `endDate`, atau alias `fromDate`, `toDate`). |
 | | `garmin_get_daily_heart_rate_intraday` | Kurva detak jantung per-menit 24 jam (`date`: YYYY-MM-DD). |
 | | `garmin_get_heart_rate_zones` | Ambang batas zona detak jantung jam (Z1 s.d. Z5). |
 | **Kesehatan & Hidrasi** | `garmin_get_daily_summary` | Langkah kaki, kalori, resting HR harian (`date`: YYYY-MM-DD). |
@@ -74,9 +74,9 @@ Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.co
 | | `garmin_get_spo2_data` | Saturasi oksigen darah harian Pulse Ox (`date`: YYYY-MM-DD). |
 | | `garmin_get_weight_data` | Riwayat berat badan dan tren BMI secara adaptif; untuk rentang multi-chunk, agregat ditandai eksplisit `aggregatesAvailable: false` (`startDate`, `endDate`). |
 | | `garmin_get_user_profile` | Profil akun Garmin (nama tampilan, sistem pengukuran). |
-| **Aktivitas & Telemetri** | `garmin_search_activities` | Pencarian riwayat aktivitas olahraga dengan filter tipe induk (`activityType`), subtipe anak (`activitySubType`), klasifikasi acara (`eventType`), favorit (`favorite`), pengecualian subtipe (`excludedActivitySubType`), field wajib terverifikasi OpenAPI (`requiredField`), rentang jarak ramah LLM (`minDistanceKm`, `maxDistanceKm`), durasi (`minDurationMinutes`, `maxDurationMinutes`), elevasi (`minElevationGainM`, `maxElevationGainM`), rentang tanggal (`startDate`, `endDate`), pengurutan (`sortOrder`, `sortBy`), kata kunci (`search`), dan paginasi (`limit`, `start`). |
-| | `garmin_get_wellness_activities_range` | Riwayat aktivitas kebugaran & relaksasi non-olahraga (jalan santai, breathwork, dsb.) secara adaptif (`fromDate`, `untilDate`). |
-| | `garmin_get_activity_details` | Rincian splits kilometer, pace rata-rata, elevasi, dan **Cardiac Drift (Aerobic Decoupling)** (`activityId`). |
+| **Aktivitas & Telemetri** | `garmin_search_activities` | Pencarian riwayat aktivitas olahraga dengan filter tipe induk (`activityType`), subtipe anak (`activitySubType`), klasifikasi acara (`eventType`), favorit (`favorite`), pengecualian subtipe (`excludedActivitySubType`), field wajib terverifikasi OpenAPI (`requiredField`), rentang jarak ramah LLM (`minDistanceKm`, `maxDistanceKm`), durasi (`minDurationMinutes`, `maxDurationMinutes`), elevasi (`minElevationGainM`, `maxElevationGainM`), rentang tanggal (`startDate`, `endDate`, atau alias `fromDate`, `toDate`), pengurutan (`sortOrder`, `sortBy`), kata kunci (`search`), penyaringan aktivitas anak (`excludeChildren`), dan paginasi (`limit`, `start`). |
+| | `garmin_get_wellness_activities_range` | Riwayat aktivitas kebugaran & relaksasi non-olahraga (jalan santai, breathwork, dsb.) secara adaptif (`startDate`, `endDate`, atau alias `fromDate`, `toDate`, `untilDate`). |
+| | `garmin_get_activity_details` | Rincian splits kilometer, pace rata-rata, elevasi, dan **Cardiac Drift (Aerobic Decoupling)** (`activityId`, `decouplingMethod`: `splits`\|`streams`\|`auto`). |
 | | `garmin_get_activity_workouts` | Detail interval latihan terprogram dalam aktivitas (`activityId`). |
 | | `garmin_get_activity_streams` | **Unduh file FIT biner**, ekstrak telemetri per-detik dan **Sub-Integer VO2 Max** (belum terverifikasi terhadap FIT SDK resmi) (`activityId`, `sampling`: `1s`\|`5s`\|`10s`\|`split`). |
 | **Running Science** | `garmin_compare_activities` | **Komparasi Head-to-Head** 2 sesi lari (pace delta, HR delta, EF, elevation) (`activityIdA`, `activityIdB`). |
@@ -90,10 +90,12 @@ Dibangun khusus untuk mendampingi server [`intervals-icu-mcp`](https://github.co
 
 ## 🚀 Panduan Instalasi & Konfigurasi
 
-### 1. Build Proyek
+### 1. Build & Typecheck Proyek
 ```bash
 pnpm install
 pnpm run build
+pnpm run typecheck
+pnpm run typecheck:tests
 ```
 
 ### 2. Konfigurasi Lingkungan (`.env`)
@@ -130,7 +132,7 @@ GARMIN_SANDBOX=false
 ```bash
 pnpm test
 ```
-Menjalankan seluruh 128 unit test terisolasi (tanpa menyentuh kredensial asli):
+Menjalankan seluruh suite unit test Vitest terisolasi (tanpa menyentuh kredensial asli):
 - Audit kesesuaian 100% endpoint OpenAPI 3.0.1 Garmin Connect (`auditCoverage`).
 - Verifikasi batas chunking eksak dari deskripsi OpenAPI (`RANGE_LIMITS`).
 - Mode adaptif pencarian rentang penuh & biseksi HTTP 400.
