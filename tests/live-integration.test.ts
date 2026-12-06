@@ -224,7 +224,7 @@ describe("Live Running Science Integration", () => {
     }
 
     // 4. Invarian: jarak total sesuai jarak dari getActivityDetails dalam batas toleransi ketat (1%)
-    const detailsObj = (detailsRes.data ?? {}) as Record<string, unknown>;
+    const detailsObj = (detailsRes.data ?? {}) as unknown as Record<string, unknown>;
     const summaryDTO = (detailsObj.summaryDTO ?? {}) as Record<string, unknown>;
     const detailsDistance = Number(detailsObj.distance ?? summaryDTO.distance ?? latestAct.distance);
     expect(Number.isFinite(detailsDistance)).toBe(true);

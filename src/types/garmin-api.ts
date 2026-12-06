@@ -260,7 +260,15 @@ export interface GarminStressRangeItem {
 }
 
 export interface GarminWeightRangeData {
-  totalAverage?: number;
+  totalAverage?:
+    | number
+    | {
+        weight?: number;
+        bmi?: number;
+        bodyFat?: number;
+        muscleMass?: number;
+        [key: string]: unknown;
+      };
   aggregatesAvailable?: boolean;
   aggregatesNote?: string;
   previousDateWeight?: number;
@@ -307,24 +315,38 @@ export interface GarminUserDailySummaryV2 {
   includesWellnessData?: boolean;
   includesActivityData?: boolean;
   movement?: {
+    steps?: {
+      value?: number;
+      goal?: number;
+      distanceInMeters?: number;
+    };
     totalSteps?: number;
     stepGoal?: number;
     totalDistanceMeters?: number;
     [key: string]: unknown;
   };
   calories?: {
+    burnedTotal?: number;
+    burnedActive?: number;
+    burnedResting?: number;
     totalKilocalories?: number;
     activeKilocalories?: number;
     bmrKilocalories?: number;
     [key: string]: unknown;
   };
   heartRate?: {
+    restingValue?: number;
+    minValue?: number;
+    maxValue?: number;
     restingHeartRate?: number;
     minHeartRate?: number;
     maxHeartRate?: number;
     [key: string]: unknown;
   };
   stress?: {
+    avgLevel?: number;
+    maxLevel?: number;
+    qualifier?: string;
     averageStressLevel?: number;
     maxStressLevel?: number;
     [key: string]: unknown;
@@ -332,6 +354,8 @@ export interface GarminUserDailySummaryV2 {
   bodyBattery?: {
     chargedValue?: number;
     drainedValue?: number;
+    minValue?: number;
+    maxValue?: number;
     [key: string]: unknown;
   };
   [key: string]: unknown;

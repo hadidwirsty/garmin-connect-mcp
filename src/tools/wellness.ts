@@ -6,11 +6,16 @@ import { z } from "zod";
 
 import { defaultGarminClient } from "../client/garmin-client.js";
 import { countInclusiveDays } from "../client/range.js";
-import { dateRangeSchemaProps, resolveDateRange } from "./schemas.js";
+import {
+  calendarDateSchema,
+  dateRangeSchemaProps,
+  resolveDateRange,
+} from "./schemas.js";
 import { errorResult, isApiError, successResult } from "../types/mcp.js";
 
 import type { GarminHttpClient } from "../client/garmin-client.js";
 import type { DailyWellnessSnapshot } from "../types/biometrics.js";
+import type { ApiError, ApiResult } from "../types/mcp.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 export function registerWellnessTools(server: McpServer, clientInstance?: GarminHttpClient): void {
@@ -24,9 +29,7 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
       description:
         "Ambil rangkuman komposit kesiapan fisik dan pemulihan harian (Body Battery, Sleep Stages & Score, Overnight HRV, Daily Stress, dan Resting HR) untuk 1 tanggal kalender. Konvensi tanggal Garmin: calendarDate mengacu pada tanggal bangun/pagi hari (terbukti dari data nyata di mana sesi tidur malam dikaitkan dengan tanggal bangun pagi berikutnya).",
       inputSchema: {
-        date: z
-          .string()
-          .describe("Tanggal kalender (format YYYY-MM-DD), contoh: 2026-10-25."),
+        date: calendarDateSchema.describe("Tanggal kalender (format YYYY-MM-DD), contoh: 2026-10-25."),
       },
     },
     async ({ date }) => {
@@ -38,10 +41,42 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
           client.getHrv(date),
         ]);
 
+        const sourceResults: Array<{ source: string; res: ApiResult<unknown> }> = [
+          { source: "summary", res: summaryRes },
+          { source: "bodyBattery", res: bbRes },
+          { source: "sleep", res: sleepRes },
+          { source: "hrv", res: hrvRes },
+        ];
+        const failedSources = sourceResults
+          .filter((entry): entry is { source: string; res: ApiError } => isApiError(entry.res))
+          .map((entry) => ({
+            source: entry.source,
+            errorCode: entry.res.errorCode,
+            message: entry.res.message,
+          }));
+
+        if (failedSources.length === sourceResults.length) {
+          const priorityError =
+            failedSources.find(
+              (f) =>
+                f.errorCode === "AUTH_KEY_REJECTED" ||
+                f.errorCode === "AUTH_TOKEN_REJECTED" ||
+                f.errorCode === "RATE_LIMITED",
+            ) ?? failedSources[0];
+          const details = failedSources.map((f) => `${f.source}: ${f.message}`).join(" | ");
+          return errorResult(
+            `Seluruh sumber snapshot wellness gagal diambil (${priorityError.message}). Detail: ${details}`,
+          );
+        }
+
         const summaryData = isApiError(summaryRes) ? undefined : summaryRes.data;
         const bbData = isApiError(bbRes) ? undefined : bbRes.data?.[0];
         const sleepData = isApiError(sleepRes) ? undefined : sleepRes.data?.dailySleepDTO;
         const hrvData = isApiError(hrvRes) ? undefined : hrvRes.data?.hrvSummary;
+
+        const bbValues = (bbData?.bodyBatteryValuesArray ?? [])
+          .map((v) => v?.[1])
+          .filter((val): val is number => typeof val === "number" && Number.isFinite(val));
 
         const snapshot: DailyWellnessSnapshot = {
           calendarDate: date,
@@ -51,15 +86,9 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
           bodyBattery: {
             charged: bbData?.charged ?? 0,
             drained: bbData?.drained ?? 0,
-            highest:
-              bbData?.bodyBatteryValuesArray && bbData.bodyBatteryValuesArray.length > 0
-                ? Math.max(...bbData.bodyBatteryValuesArray.map((v) => v[1]))
-                : 0,
-            lowest:
-              bbData?.bodyBatteryValuesArray && bbData.bodyBatteryValuesArray.length > 0
-                ? Math.min(...bbData.bodyBatteryValuesArray.map((v) => v[1]))
-                : 0,
-            latest: bbData?.bodyBatteryValuesArray?.slice(-1)[0]?.[1],
+            highest: bbValues.length > 0 ? Math.max(...bbValues) : 0,
+            lowest: bbValues.length > 0 ? Math.min(...bbValues) : 0,
+            latest: bbValues.length > 0 ? bbValues[bbValues.length - 1] : undefined,
           },
           sleep: {
             score: sleepData?.sleepScores?.overall?.value,
@@ -101,6 +130,14 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
           vigorousIntensityMinutes: summaryData?.vigorousIntensityDurationInSeconds
             ? Math.round(summaryData.vigorousIntensityDurationInSeconds / 60)
             : undefined,
+          ...(failedSources.length > 0
+            ? {
+                partialErrors: failedSources.map(({ source, message }) => ({
+                  source,
+                  message,
+                })),
+              }
+            : {}),
         };
 
         return successResult(snapshot);
@@ -119,7 +156,7 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
       description:
         "Ambil rincian tidur mendalam Garmin Firstbeat: tahapan tidur (Deep, Light, REM, Awake), skor tidur, waktu tidur, dan sleep need. Konvensi tanggal: calendarDate mengacu pada tanggal bangun/pagi hari (terbukti dari data nyata: tidur yang dimulai malam hari dikaitkan dengan tanggal saat bangun tidur).",
       inputSchema: {
-        date: z.string().describe("Tanggal kalender (format YYYY-MM-DD)."),
+        date: calendarDateSchema.describe("Tanggal kalender (format YYYY-MM-DD)."),
       },
     },
     async ({ date }) => {
@@ -138,7 +175,13 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
         "Ambil laporan fluktuasi tingkat energi Body Battery (pengisian, pengurasan, dan pembacaan intraday berkala). Wajib menyertakan tepat satu pasang rentang tanggal: startDate/endDate (nama utama) atau fromDate/toDate (alias).",
       inputSchema: {
         ...dateRangeSchemaProps,
-        chunks: z.number().int().positive().optional().describe("Jumlah chunk pembagian waktu harian."),
+        chunks: z
+          .number()
+          .int()
+          .positive()
+          .max(96)
+          .optional()
+          .describe("Jumlah chunk pembagian waktu harian (maksimal 96)."),
       },
     },
     async (args) => {
@@ -158,7 +201,7 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
       description:
         "Ambil status Heart Rate Variability (HRV) semalam, nilai rata-rata rMSSD, garis dasar (baseline 7-hari), dan status keseimbangan untuk 1 tanggal kalender. Konvensi tanggal: calendarDate mengacu pada pagi hari saat bangun tidur (terbukti dari data nyata: rekaman HRV semalam dikaitkan dengan tanggal bangun pagi).",
       inputSchema: {
-        date: z.string().describe("Tanggal kalender (YYYY-MM-DD)."),
+        date: calendarDateSchema.describe("Tanggal kalender (YYYY-MM-DD)."),
       },
     },
     async ({ date }) => {
@@ -176,7 +219,7 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
       description:
         "Ambil ringkasan aktivitas harian dasar: langkah kaki, kalori aktif, resting heart rate, durasi stres, dan intensitas waktu.",
       inputSchema: {
-        date: z.string().describe("Tanggal kalender (YYYY-MM-DD)."),
+        date: calendarDateSchema.describe("Tanggal kalender (YYYY-MM-DD)."),
       },
     },
     async ({ date }) => {
@@ -210,7 +253,7 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
       description:
         "Ambil evaluasi Fitness Age (usia kebugaran biologis vs kronologis, komponen BMI, dan resting HR).",
       inputSchema: {
-        date: z.string().describe("Tanggal kalender (format YYYY-MM-DD)."),
+        date: calendarDateSchema.describe("Tanggal kalender (format YYYY-MM-DD)."),
       },
     },
     async ({ date }) => {
@@ -244,7 +287,7 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
       description:
         "Ambil time-series detak jantung sepanjang hari (sampling per menit 24 jam) untuk analisis fluktuasi basal.",
       inputSchema: {
-        date: z.string().describe("Tanggal kalender (format YYYY-MM-DD)."),
+        date: calendarDateSchema.describe("Tanggal kalender (format YYYY-MM-DD)."),
       },
     },
     async ({ date }) => {
@@ -262,7 +305,7 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
       description:
         "Ambil pembacaan saturasi oksigen darah (Pulse Ox / SpO2) harian.",
       inputSchema: {
-        date: z.string().describe("Tanggal kalender (format YYYY-MM-DD)."),
+        date: calendarDateSchema.describe("Tanggal kalender (format YYYY-MM-DD)."),
       },
     },
     async ({ date }) => {
@@ -415,7 +458,12 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
       if ("error" in resolved) return errorResult(resolved.error);
       const mode = args.mode ?? "compact";
 
-      const days = countInclusiveDays(resolved.start, resolved.end);
+      let days: number;
+      try {
+        days = countInclusiveDays(resolved.start, resolved.end);
+      } catch (err: unknown) {
+        return errorResult(err instanceof Error ? err.message : String(err));
+      }
       if (mode === "full" && days > 31) {
         return errorResult(
           "Mode 'full' hanya diizinkan untuk rentang maksimal 31 hari. Untuk rentang hingga 1 tahun, gunakan mode default 'compact'.",
@@ -431,56 +479,40 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
         return successResult(items);
       }
 
-      // Mode 'compact': Ekstraksi field inti yang namanya ADA di skema UserDailySummaryV2DTO
+      // Mode 'compact': Ekstraksi field inti dari skema UserDailySummaryV2DTO
       // Field uuid Garmin sengaja dibuang di mode compact untuk menghemat context window LLM.
       const compactItems = items.map((item) => {
-        const steps = item.movement?.steps as
-          | { value?: number; goal?: number; distanceInMeters?: number }
-          | undefined;
-        const calories = item.calories as
-          | { burnedTotal?: number; burnedActive?: number; burnedResting?: number }
-          | undefined;
-        const hr = item.heartRate as
-          | { restingValue?: number; minValue?: number; maxValue?: number }
-          | undefined;
-        const stress = item.stress as
-          | { avgLevel?: number; maxLevel?: number; qualifier?: string }
-          | undefined;
-        const bb = item.bodyBattery as
-          | { chargedValue?: number; drainedValue?: number; minValue?: number; maxValue?: number }
-          | undefined;
+        const steps = item.movement?.steps;
+        const calories = item.calories;
+        const hr = item.heartRate;
+        const stress = item.stress;
+        const bb = item.bodyBattery;
 
         return {
           calendarDate: item.calendarDate,
           movement: {
-            totalSteps: steps?.value ?? (item.movement?.totalSteps as number | undefined),
-            stepGoal: steps?.goal ?? (item.movement?.stepGoal as number | undefined),
-            totalDistanceMeters:
-              steps?.distanceInMeters ?? (item.movement?.totalDistanceMeters as number | undefined),
+            totalSteps: steps?.value ?? item.movement?.totalSteps,
+            stepGoal: steps?.goal ?? item.movement?.stepGoal,
+            totalDistanceMeters: steps?.distanceInMeters ?? item.movement?.totalDistanceMeters,
           },
           calories: {
-            totalKilocalories:
-              calories?.burnedTotal ?? (item.calories?.totalKilocalories as number | undefined),
-            activeKilocalories:
-              calories?.burnedActive ?? (item.calories?.activeKilocalories as number | undefined),
-            restingKilocalories:
-              calories?.burnedResting ?? (item.calories?.bmrKilocalories as number | undefined),
+            totalKilocalories: calories?.burnedTotal ?? calories?.totalKilocalories,
+            activeKilocalories: calories?.burnedActive ?? calories?.activeKilocalories,
+            restingKilocalories: calories?.burnedResting ?? calories?.bmrKilocalories,
           },
           heartRate: {
-            restingHeartRate:
-              hr?.restingValue ?? (item.heartRate?.restingHeartRate as number | undefined),
-            minHeartRate: hr?.minValue ?? (item.heartRate?.minHeartRate as number | undefined),
-            maxHeartRate: hr?.maxValue ?? (item.heartRate?.maxHeartRate as number | undefined),
+            restingHeartRate: hr?.restingValue ?? hr?.restingHeartRate,
+            minHeartRate: hr?.minValue ?? hr?.minHeartRate,
+            maxHeartRate: hr?.maxValue ?? hr?.maxHeartRate,
           },
           stress: {
-            averageStressLevel:
-              stress?.avgLevel ?? (item.stress?.averageStressLevel as number | undefined),
-            maxStressLevel: stress?.maxLevel ?? (item.stress?.maxStressLevel as number | undefined),
+            averageStressLevel: stress?.avgLevel ?? stress?.averageStressLevel,
+            maxStressLevel: stress?.maxLevel ?? stress?.maxStressLevel,
             qualifier: stress?.qualifier,
           },
           bodyBattery: {
-            chargedValue: bb?.chargedValue ?? (item.bodyBattery?.chargedValue as number | undefined),
-            drainedValue: bb?.drainedValue ?? (item.bodyBattery?.drainedValue as number | undefined),
+            chargedValue: bb?.chargedValue,
+            drainedValue: bb?.drainedValue,
             minValue: bb?.minValue,
             maxValue: bb?.maxValue,
           },
@@ -500,8 +532,7 @@ export function registerWellnessTools(server: McpServer, clientInstance?: Garmin
         "Ambil riwayat ringkasan aktivitas kebugaran dan relaksasi harian (Wellness Activities seperti jalan santai, latihan pernapasan/breathwork, pilates, yoga, dsb.) dalam rentang tanggal inklusif (format YYYY-MM-DD). Wajib menyertakan tepat satu pasang rentang tanggal: startDate/endDate (nama utama) atau fromDate/toDate/untilDate (alias). Menggunakan strategi adaptif penuh tanpa pra-pemecahan, dan secara otomatis membelah dua rentang bila server merespons kode 400.",
       inputSchema: {
         ...dateRangeSchemaProps,
-        untilDate: z
-          .string()
+        untilDate: calendarDateSchema
           .optional()
           .describe("Alias alternatif untuk endDate/toDate (format YYYY-MM-DD)."),
       },

@@ -58,6 +58,7 @@ export interface DailyWellnessSnapshot {
   activeCalories?: number;
   totalCalories?: number;
   vigorousIntensityMinutes?: number;
+  partialErrors?: Array<{ source: string; message: string }>;
 }
 
 export interface TelemetryPoint {

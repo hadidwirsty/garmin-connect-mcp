@@ -7,12 +7,12 @@ import { z } from "zod";
 
 import { defaultGarminClient } from "../client/garmin-client.js";
 import { downsampleTelemetry } from "../fit/downsampler.js";
-import { FitTelemetryParser } from "../fit/parser.js";
+import { loadFitTelemetry } from "./fit-helper.js";
 import { createActivityIdSchema } from "./schemas.js";
-import { errorResult, isApiError, successResult } from "../types/mcp.js";
+import { errorResult, successResult } from "../types/mcp.js";
 
 import type { GarminHttpClient } from "../client/garmin-client.js";
-import type { TelemetryPoint, TelemetryStreamResult } from "../types/biometrics.js";
+import type { TelemetryStreamResult } from "../types/biometrics.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 export function registerStreamTools(server: McpServer, clientInstance?: GarminHttpClient): void {
@@ -36,53 +36,16 @@ export function registerStreamTools(server: McpServer, clientInstance?: GarminHt
       },
     },
     async ({ activityId, sampling = "5s" }) => {
-      // 1. Unduh payload biner .FIT
-      const fitRes = await client.downloadActivityFit(activityId);
-      if (isApiError(fitRes)) {
-        return errorResult(`Gagal mengunduh file FIT untuk aktivitas #${activityId}: ${fitRes.message}`);
+      const fitLoad = await loadFitTelemetry(client, activityId, {
+        fallbackDurationSeconds: 300,
+      });
+      if ("error" in fitLoad) {
+        return errorResult(fitLoad.error);
       }
 
-      let points: TelemetryPoint[] = [];
-      let vo2MaxExact: number | undefined = undefined;
-      let vo2MaxDisplay: number | undefined = undefined;
-
-      try {
-        const parsed = FitTelemetryParser.parse(fitRes.data);
-        points = parsed.records;
-        vo2MaxExact = parsed.vo2MaxExact;
-        vo2MaxDisplay = parsed.vo2MaxDisplay;
-      } catch (err: unknown) {
-        // Fallback data sintetis HANYA diizinkan jika client berada dalam mode sandbox
-        if (client.isSandboxMode) {
-          points = FitTelemetryParser.generateSyntheticTelemetry({
-            durationSeconds: 300,
-            baseHeartRate: 154,
-            baseCadence: 178,
-            basePower: 268,
-          });
-        } else {
-          const message = err instanceof Error ? err.message : String(err);
-          return errorResult(`Gagal mem-parsing payload FIT: ${message}`);
-        }
-      }
-
-      if (points.length === 0) {
-        if (client.isSandboxMode) {
-          points = FitTelemetryParser.generateSyntheticTelemetry({
-            durationSeconds: 300,
-            baseHeartRate: 154,
-            baseCadence: 178,
-            basePower: 268,
-          });
-        } else {
-          return errorResult("File FIT tidak memuat rekaman telemetri stream untuk aktivitas ini");
-        }
-      }
-
-      // 2. Terapkan adaptive downsampling
-      const { summary, records } = downsampleTelemetry(points, sampling, {
-        vo2MaxExact,
-        vo2MaxDisplay,
+      const { summary, records } = downsampleTelemetry(fitLoad.records, sampling, {
+        vo2MaxExact: fitLoad.vo2MaxExact,
+        vo2MaxDisplay: fitLoad.vo2MaxDisplay,
       });
 
       const result: TelemetryStreamResult = {

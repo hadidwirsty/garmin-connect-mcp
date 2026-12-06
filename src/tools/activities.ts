@@ -7,20 +7,24 @@ import { z } from "zod";
 import { defaultGarminClient } from "../client/garmin-client.js";
 import {
   analyzeActivityWindow,
-  calculateAerobicDecoupling,
   calculateAerobicDecouplingFromSplits,
   calculateAerobicDecouplingFromStream,
   compareActivities,
   extractActivitySplits,
   findPersonalRecords,
 } from "../fit/analytics.js";
-import { FitTelemetryParser } from "../fit/parser.js";
-import { createActivityIdSchema } from "./schemas.js";
+import { loadFitTelemetry } from "./fit-helper.js";
+import {
+  calendarDateSchema,
+  createActivityIdSchema,
+  createStrictIntSchema,
+  resolveOptionalDateRange,
+} from "./schemas.js";
 import { errorResult, isApiError, successResult } from "../types/mcp.js";
 
 import type { GarminHttpClient } from "../client/garmin-client.js";
 import type { ActivityRawInput } from "../fit/analytics.js";
-import type { AerobicDecouplingResult, TelemetryPoint } from "../types/biometrics.js";
+import type { AerobicDecouplingResult } from "../types/biometrics.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 export function registerActivityTools(server: McpServer, clientInstance?: GarminHttpClient): void {
@@ -61,12 +65,14 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
           ),
         excludedActivitySubType: z
           .array(z.string())
+          .max(50)
           .optional()
           .describe(
             "Daftar subtipe aktivitas yang ingin dikecualikan (contoh: ['treadmill_running']). Dikirim berulang dalam parameter query.",
           ),
         requiredField: z
           .array(z.string())
+          .max(50)
           .optional()
           .describe(
             "Daftar nama properti aktivitas yang wajib bernilai tidak null agar aktivitas disertakan. Mengutip skema resmi SummarizedActivityDTO pada OpenAPI spec, contoh properti yang sah: 'avgPower', 'averageHR', 'elevationGain', 'vO2MaxValue', 'trainingStressScore'. Perhatian: Menyebut nama field yang tidak dikenal atau salah ketik dapat menyebabkan server mengembalikan daftar kosong.",
@@ -107,20 +113,16 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
           .describe(
             "Total kenaikan elevasi (elevation gain) maksimum dalam satuan meter (m), contoh: 500.",
           ),
-        startDate: z
-          .string()
+        startDate: calendarDateSchema
           .optional()
           .describe("Tanggal mulai pencarian (format YYYY-MM-DD). Nama parameter utama."),
-        endDate: z
-          .string()
+        endDate: calendarDateSchema
           .optional()
           .describe("Tanggal akhir pencarian (format YYYY-MM-DD). Nama parameter utama."),
-        fromDate: z
-          .string()
+        fromDate: calendarDateSchema
           .optional()
           .describe("Alias alternatif untuk startDate (format YYYY-MM-DD)."),
-        toDate: z
-          .string()
+        toDate: calendarDateSchema
           .optional()
           .describe("Alias alternatif untuk endDate (format YYYY-MM-DD)."),
         limit: z
@@ -149,6 +151,7 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
           .describe("Bidang pengurutan aktivitas (contoh: 'startLocal', 'distance', 'duration'). Default: 'startLocal'."),
         search: z
           .string()
+          .max(200)
           .optional()
           .describe("Pencarian teks bebas pada nama atau deskripsi aktivitas."),
         excludeChildren: z
@@ -239,8 +242,18 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
       const maxElevation =
         maxElevationGainM !== undefined ? Math.round(maxElevationGainM) : undefined;
 
-      const effectiveStartDate = startDate ?? fromDate;
-      const effectiveEndDate = endDate ?? toDate;
+      const resolvedDate = resolveOptionalDateRange({
+        startDate,
+        endDate,
+        fromDate,
+        toDate,
+      });
+      if ("error" in resolvedDate) {
+        return errorResult(resolvedDate.error);
+      }
+
+      const effectiveStartDate = resolvedDate.start;
+      const effectiveEndDate = resolvedDate.end;
 
       const res = await client.searchActivities({
         activityType,
@@ -305,23 +318,25 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
       let decoupling: AerobicDecouplingResult | undefined;
 
       if (decouplingMethod === "streams" || decouplingMethod === "auto") {
-        try {
-          const fitRes = await client.downloadActivityFit(activityId);
-          if (!isApiError(fitRes) && fitRes.data && fitRes.data.byteLength >= 14) {
-            const parsed = FitTelemetryParser.parse(fitRes.data);
-            if (parsed.records && parsed.records.length >= 2) {
-              decoupling = calculateAerobicDecouplingFromStream(parsed.records);
-            }
-          }
-        } catch {
-          // Fallback jika unduh/parsing FIT gagal
+        let fitErrorReason: string | undefined;
+        const fitLoad = await loadFitTelemetry(client, activityId, {
+          allowSandboxFallback: false,
+        });
+        if ("error" in fitLoad) {
+          fitErrorReason = fitLoad.error;
+        } else if (fitLoad.records.length < 2) {
+          fitErrorReason =
+            "Sampel telemetri FIT tidak mencukupi (<2 titik) untuk kalkulasi decoupling";
+        } else {
+          decoupling = calculateAerobicDecouplingFromStream(fitLoad.records);
         }
 
         if (decouplingMethod === "auto" && (!decoupling || decoupling.decouplingPct === undefined)) {
           if (splitsInput.length >= 2) {
             decoupling = calculateAerobicDecouplingFromSplits(splitsInput);
-            decoupling.fallbackReason =
-              "Stream telemetri FIT tidak tersedia atau tidak mencukupi, beralih ke analisis splits / FIT telemetry stream unavailable, fell back to splits";
+            decoupling.fallbackReason = fitErrorReason
+              ? `Stream telemetri FIT tidak tersedia atau tidak mencukupi (${fitErrorReason}), beralih ke analisis splits / FIT telemetry stream unavailable, fell back to splits`
+              : "Stream telemetri FIT tidak tersedia atau tidak mencukupi, beralih ke analisis splits / FIT telemetry stream unavailable, fell back to splits";
           }
         } else if (
           decouplingMethod === "streams" &&
@@ -332,7 +347,8 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
             reliability: {
               reliable: false,
               reasons: [
-                "Gagal mengunduh atau mengurai telemetri FIT stream untuk aktivitas ini / Failed to download or parse FIT stream for this activity",
+                fitErrorReason ??
+                  "Gagal mengunduh atau mengurai telemetri FIT stream untuk aktivitas ini / Failed to download or parse FIT stream for this activity",
               ],
             },
           };
@@ -488,82 +504,45 @@ export function registerActivityTools(server: McpServer, clientInstance?: Garmin
     {
       title: "Analyze Activity Window",
       description:
-        "Analisis jendela waktu spesifik dalam suatu aktivitas olahraga (misal untuk Balke test 12 menit, interval lari tertentu, atau segment pacing) berbasis stream telemetri FIT per-detik. Output dihitung secara deterministik di server (bukan oleh LLM): jarak jendela (interpolasi linear), durasi, pace rata-rata, HR rata-rata (terbobot waktu) dan maksimum, kadens rata-rata, distribusi waktu per zona HR terbobot waktu (termasuk bucket 'Di bawah Z1', invarian total detik == durasi jendela) dicocokkan ke profil HR (RUNNING dengan fallback ke DEFAULT/custom), serta statistik per sub-segmen. startOffsetSeconds dihitung relatif terhadap elapsed time awal aktivitas (t=0); jeda rekaman (gap > 15s) dialokasikan ke bucket di bawah Z1 dan membatasi dt pendekatan. Jendela yang melewati akhir aktivitas akan ditolak dengan error eksplisit.",
+        "Analisis jendela waktu spesifik dalam suatu aktivitas olahraga (misal untuk Balke test 12 menit, interval lari tertentu, atau segment pacing) berbasis stream telemetri FIT per-detik. Output dihitung secara deterministik di server (bukan oleh LLM): jarak jendela (interpolasi linear), durasi, pace rata-rata, HR rata-rata (terbobot waktu) dan maksimum, kadens rata-rata, distribusi waktu per zona HR terbobot waktu (bucket Zona 0 'Di bawah Z1' s.d. Zona 5; invarian total detik semua zona + unrecordedSeconds == durasi jendela) dicocokkan ke profil HR (RUNNING dengan fallback ke DEFAULT/custom), serta statistik per sub-segmen. startOffsetSeconds dihitung relatif terhadap elapsed time awal aktivitas (t=0); jeda rekaman (gap > 15s) dan sampel aktif tanpa HR dialokasikan ke unrecordedSeconds (bukan Zona 0). Jendela yang melewati akhir aktivitas akan ditolak dengan error eksplisit.",
       inputSchema: {
         activityId: createActivityIdSchema("Garmin Activity ID"),
-        startOffsetSeconds: z.coerce
-          .number({ message: "startOffsetSeconds harus berupa angka numerik" })
-          .int("startOffsetSeconds harus berupa bilangan bulat")
-          .nonnegative("startOffsetSeconds tidak boleh negatif")
-          .describe(
-            "Waktu mulai jendela analisis dalam detik relatif terhadap timestamp rekaman awal aktivitas (elapsed time t=0). Contoh: 300 untuk menit ke-5.",
-          ),
-        durationSeconds: z.coerce
-          .number({ message: "durationSeconds harus berupa angka numerik" })
-          .int("durationSeconds harus berupa bilangan bulat")
-          .positive("durationSeconds harus bernilai positif")
-          .describe(
-            "Durasi jendela analisis dalam detik (contoh: 720 untuk 12 menit Balke test). Akhir jendela (startOffsetSeconds + durationSeconds) tidak boleh melampaui akhir durasi aktivitas.",
-          ),
-        segments: z.coerce
-          .number()
-          .int("segments harus berupa bilangan bulat")
-          .positive("segments harus bernilai positif")
+        startOffsetSeconds: createStrictIntSchema("startOffsetSeconds", {
+          min: 0,
+          max: 86400 * 7,
+        }).describe(
+          "Waktu mulai jendela analisis dalam detik relatif terhadap timestamp rekaman awal aktivitas (elapsed time t=0). Contoh: 300 untuk menit ke-5.",
+        ),
+        durationSeconds: createStrictIntSchema("durationSeconds", {
+          min: 1,
+          max: 86400 * 7,
+        }).describe(
+          "Durasi jendela analisis dalam detik (contoh: 720 untuk 12 menit Balke test). Akhir jendela (startOffsetSeconds + durationSeconds) tidak boleh melampaui akhir durasi aktivitas.",
+        ),
+        segments: createStrictIntSchema("segments", { min: 1, max: 100 })
           .optional()
           .default(3)
           .describe(
-            "Jumlah sub-segmen pemotongan sama rata di dalam jendela untuk melihat tren pacing/fisiologis (default: 3).",
+            "Jumlah sub-segmen pemotongan sama rata (1-100) di dalam jendela untuk melihat tren pacing/fisiologis (default: 3).",
           ),
       },
     },
     async ({ activityId, startOffsetSeconds, durationSeconds, segments = 3 }) => {
-      const [fitRes, zonesRes] = await Promise.all([
-        client.downloadActivityFit(activityId),
+      const [fitLoad, zonesRes] = await Promise.all([
+        loadFitTelemetry(client, activityId, {
+          fallbackDurationSeconds: Math.max(300, startOffsetSeconds + durationSeconds + 10),
+        }),
         client.getHeartRateZones(),
       ]);
 
-      if (isApiError(fitRes)) {
-        return errorResult(
-          `Gagal mengunduh file FIT untuk aktivitas #${activityId}: ${fitRes.message}`,
-        );
-      }
-
-      let points: TelemetryPoint[] = [];
-
-      try {
-        const parsed = FitTelemetryParser.parse(fitRes.data);
-        points = parsed.records;
-      } catch (err: unknown) {
-        if (client.isSandboxMode) {
-          points = FitTelemetryParser.generateSyntheticTelemetry({
-            durationSeconds: Math.max(300, startOffsetSeconds + durationSeconds + 10),
-            baseHeartRate: 154,
-            baseCadence: 178,
-            basePower: 268,
-          });
-        } else {
-          const message = err instanceof Error ? err.message : String(err);
-          return errorResult(`Gagal mem-parsing payload FIT: ${message}`);
-        }
-      }
-
-      if (points.length === 0) {
-        if (client.isSandboxMode) {
-          points = FitTelemetryParser.generateSyntheticTelemetry({
-            durationSeconds: Math.max(300, startOffsetSeconds + durationSeconds + 10),
-            baseHeartRate: 154,
-            baseCadence: 178,
-            basePower: 268,
-          });
-        } else {
-          return errorResult("File FIT tidak memuat rekaman telemetri stream untuk aktivitas ini");
-        }
+      if ("error" in fitLoad) {
+        return errorResult(fitLoad.error);
       }
 
       const zonesData = isApiError(zonesRes) ? undefined : zonesRes.data;
 
       try {
-        const analysis = analyzeActivityWindow(points, {
+        const analysis = analyzeActivityWindow(fitLoad.records, {
           activityId,
           startOffsetSeconds,
           durationSeconds,

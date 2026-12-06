@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
-import { resolveDateRange } from "../src/tools/schemas.js";
+import {
+  calendarDateSchema,
+  createActivityIdSchema,
+  dateRangeSchemaProps,
+  resolveDateRange,
+  resolveOptionalDateRange,
+} from "../src/tools/schemas.js";
 
 describe("resolveDateRange Parameter Validation (TDD Poin 2)", () => {
   it("(d) harus menolak jika tidak ada tanggal sama sekali dengan pesan error jelas", () => {
@@ -128,5 +135,65 @@ describe("resolveDateRange Parameter Validation (TDD Poin 2)", () => {
       expect(res.start).toBe("2026-10-01");
       expect(res.end).toBe("2026-10-10");
     }
+  });
+
+  it("harus menolak tanggal kalender invalid dan path traversal di resolveDateRange maupun dateRangeSchemaProps", () => {
+    const resInvalidCalendar = resolveDateRange({
+      startDate: "2026-02-30",
+      endDate: "2026-03-05",
+    });
+    expect("error" in resInvalidCalendar).toBe(true);
+
+    const resTraversal = resolveDateRange({
+      startDate: "../../etc/passwd",
+      endDate: "2026-03-05",
+    });
+    expect("error" in resTraversal).toBe(true);
+
+    const rangeSchema = z.object(dateRangeSchemaProps);
+    expect(rangeSchema.safeParse({ startDate: "2026-02-30", endDate: "2026-03-05" }).success).toBe(
+      false,
+    );
+    expect(calendarDateSchema.safeParse("2026-10-01").success).toBe(true);
+    expect(calendarDateSchema.safeParse("2026-02-30").success).toBe(false);
+    expect(calendarDateSchema.safeParse("2026-10-01/../x").success).toBe(false);
+  });
+
+  it("createActivityIdSchema harus menolak boolean dan string kosong", () => {
+    const schema = createActivityIdSchema("Garmin Activity ID");
+    expect(schema.safeParse(24945473206).success).toBe(true);
+    expect(schema.safeParse("24945473206").success).toBe(true);
+    expect(schema.safeParse(true).success).toBe(false);
+    expect(schema.safeParse("").success).toBe(false);
+    expect(schema.safeParse("   ").success).toBe(false);
+    expect(schema.safeParse("abc").success).toBe(false);
+  });
+
+  it("resolveOptionalDateRange harus mendukung tanggal opsional dan menolak konflik atau tanggal invalid", () => {
+    expect(resolveOptionalDateRange({})).toEqual({});
+
+    const validSingle = resolveOptionalDateRange({ fromDate: "2026-10-01" });
+    expect(validSingle).toEqual({ start: "2026-10-01", end: undefined });
+
+    const validPair = resolveOptionalDateRange({
+      startDate: "2026-10-01",
+      endDate: "2026-10-10",
+    });
+    expect(validPair).toEqual({ start: "2026-10-01", end: "2026-10-10" });
+
+    const conflict = resolveOptionalDateRange({
+      startDate: "2026-10-01",
+      fromDate: "2026-10-02",
+    });
+    expect("error" in conflict).toBe(true);
+
+    const invalidDate = resolveOptionalDateRange({ startDate: "2026-02-30" });
+    expect("error" in invalidDate).toBe(true);
+
+    const reversed = resolveOptionalDateRange({
+      startDate: "2026-10-10",
+      endDate: "2026-10-01",
+    });
+    expect("error" in reversed).toBe(true);
   });
 });
