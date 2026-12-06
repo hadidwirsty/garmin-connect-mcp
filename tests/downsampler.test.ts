@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { downsampleTelemetry } from "../src/fit/downsampler.js";
+import { downsampleTelemetry, formatPace } from "../src/fit/downsampler.js";
 
 import type { TelemetryPoint } from "../src/types/biometrics.js";
 
@@ -63,5 +63,34 @@ describe("downsampleTelemetry (TDD)", () => {
     // Titik awal, km 1, km 2, dan titik akhir
     expect(result.records.length).toBeGreaterThanOrEqual(3);
     expect(result.summary.samplingInterval).toBe("split");
+  });
+
+  it("formatPace tidak boleh menghasilkan '04:60 /km' pada batas pembulatan 299.58 detik/km", () => {
+    expect(formatPace(3.338)).toBe("05:00 /km");
+    expect(formatPace(0)).toBeUndefined();
+    expect(formatPace(undefined)).toBeUndefined();
+  });
+
+  it("harus mendukung sampling 10s serta menyertakan elevationGainMeters dan vo2MaxExact", () => {
+    const points: TelemetryPoint[] = Array.from({ length: 25 }, (_, i) => ({
+      timestamp: 1700000000000 + i * 1000,
+      timeOffsetSeconds: i,
+      heartRate: 150,
+      altitude: 10 + i * 0.5,
+      speed: 3.338,
+    }));
+
+    const result = downsampleTelemetry(points, "10s", {
+      vo2MaxExact: 48.25,
+      vo2MaxDisplay: 48,
+    });
+
+    // Titik pada t=0, 10, 20, dan titik akhir t=24 -> 4 titik
+    expect(result.records.map((p) => p.timeOffsetSeconds)).toEqual([0, 10, 20, 24]);
+    expect(result.summary.samplingInterval).toBe("10s");
+    expect(result.summary.elevationGainMeters).toBe(12);
+    expect(result.summary.vo2MaxExact).toBe(48.25);
+    expect(result.summary.vo2MaxDisplay).toBe(48);
+    expect(result.summary.avgPace).toBe("05:00 /km");
   });
 });

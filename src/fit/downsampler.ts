@@ -3,6 +3,8 @@
  * Mengurangi kepadatan sampel per-detik untuk menjaga batas context window LLM.
  */
 
+import { formatPaceFromSpeed } from "./formatters.js";
+
 import type {
   TelemetryPoint,
   TelemetryStreamSummary,
@@ -15,10 +17,7 @@ export interface DownsampleResult {
 
 export function formatPace(metersPerSecond?: number): string | undefined {
   if (!metersPerSecond || metersPerSecond <= 0) return undefined;
-  const secondsPerKm = 1000 / metersPerSecond;
-  const minutes = Math.floor(secondsPerKm / 60);
-  const seconds = Math.round(secondsPerKm % 60);
-  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")} /km`;
+  return formatPaceFromSpeed(metersPerSecond);
 }
 
 export function downsampleTelemetry(

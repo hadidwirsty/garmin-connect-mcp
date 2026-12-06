@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  CONVENTIONAL_MAX_MISSING_HR_RATIO,
-  CONVENTIONAL_MAX_SAMPLE_GAP_SECONDS,
-  CONVENTIONAL_MAX_SPEED_CV,
-  CONVENTIONAL_MIN_MOVING_DURATION_SECONDS,
-  CONVENTIONAL_STOPPED_SPEED_THRESHOLD_MPS,
   analyzeActivityWindow,
   calculateAerobicDecoupling,
   calculateAerobicDecouplingFromSplits,
@@ -784,6 +779,92 @@ describe("Fit Analytics & Running Science (TDD)", () => {
           durationSeconds: 300,
         }),
       ).toThrow("melampaui durasi rekaman aktivitas");
+    });
+
+    it("harus mencatat sampel aktif tanpa HR (undefined/0) ke unrecordedSeconds, bukan Zona 0", () => {
+      const stream: TelemetryPoint[] = [];
+      for (let t = 0; t <= 10; t++) {
+        stream.push({
+          timestamp: 1700000000000 + t * 1000,
+          timeOffsetSeconds: t,
+          distanceMeters: t * 3,
+          speed: 3,
+          heartRate: t >= 4 && t < 7 ? undefined : 150, // t=4,5,6 hilang HR (3 detik)
+        });
+      }
+
+      const result = analyzeActivityWindow(stream, {
+        startOffsetSeconds: 0,
+        durationSeconds: 10,
+        segments: 2,
+        heartRateZones: mockZones,
+      });
+
+      expect(result.unrecordedSeconds).toBe(3);
+      const zone0 = result.timeInHrZones.find((z) => z.zoneNumber === 0);
+      expect(zone0?.timeSeconds).toBe(0);
+      const sumZoneSeconds = result.timeInHrZones.reduce((sum, z) => sum + z.timeSeconds, 0);
+      expect(sumZoneSeconds + result.unrecordedSeconds).toBe(10);
+    });
+
+    it("harus menolak durationSeconds <= 0 pada analyzeActivityWindow", () => {
+      const stream: TelemetryPoint[] = [
+        { timestamp: 1700000000000, timeOffsetSeconds: 0, speed: 3.0, heartRate: 140 },
+        { timestamp: 1700000010000, timeOffsetSeconds: 10, speed: 3.0, heartRate: 140 },
+      ];
+      expect(() =>
+        analyzeActivityWindow(stream, {
+          startOffsetSeconds: 0,
+          durationSeconds: 0,
+        }),
+      ).toThrow(/durationSeconds/i);
+    });
+
+    it("harus memproses 10.000 titik telemetri dengan 50 segmen secara akurat", () => {
+      const stream: TelemetryPoint[] = Array.from({ length: 10_001 }, (_, t) => ({
+        timestamp: 1700000000000 + t * 1000,
+        timeOffsetSeconds: t,
+        distanceMeters: t * 3.5,
+        speed: 3.5,
+        heartRate: 155,
+        cadence: 176,
+      }));
+
+      const result = analyzeActivityWindow(stream, {
+        startOffsetSeconds: 0,
+        durationSeconds: 10_000,
+        segments: 50,
+        heartRateZones: mockZones,
+      });
+
+      expect(result.segments).toHaveLength(50);
+      expect(result.metrics.distanceMeters).toBe(35_000);
+      expect(result.segments[0].distanceMeters).toBe(700);
+      expect(result.segments[49].distanceMeters).toBe(700);
+    });
+  });
+
+  describe("findPersonalRecords Edge Cases (Fase 3)", () => {
+    it("harus mengabaikan aktivitas korup dengan duration <= 0 saat memilih PR tercepat", () => {
+      const records = findPersonalRecords([
+        { activityId: 1, activityName: "Corrupt 5K", distance: 5000, duration: 0 },
+        { activityId: 2, activityName: "Valid 5K", distance: 5020, duration: 1350 },
+      ]);
+
+      const pr5k = records.find((r) => r.category === "5K");
+      expect(pr5k?.activityId).toBe(2);
+      expect(pr5k?.durationSeconds).toBe(1350);
+    });
+
+    it("harus mengabaikan aktivitas korup dengan duration <= 0 saat memilih Longest Run", () => {
+      const records = findPersonalRecords([
+        { activityId: 10, activityName: "Corrupt Long", distance: 50_000, duration: 0 },
+        { activityId: 11, activityName: "Valid Long", distance: 21_100, duration: 7800 },
+      ]);
+
+      const longest = records.find((r) => r.category === "Longest Run");
+      expect(longest?.activityId).toBe(11);
+      expect(longest?.distanceMeters).toBe(21_100);
     });
   });
 });
